@@ -56,7 +56,7 @@
   }
   header h1 { margin: 0; font-size: 17px; font-weight: 600; }
   header p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
-  .status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .status { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
 
   #messages {
     flex: 1;
@@ -186,7 +186,7 @@
     return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  // მარტივი და უსაფრთხო Markdown რენდერი შეფასებისთვის (სათაურები, **bold**, სიები)
+  // Minimal, safe Markdown renderer for the evaluation (headings, **bold**, lists)
   function renderMarkdown(md) {
     const lines = escapeHtml(md).split("\n");
     let html = "", inList = false;
@@ -219,8 +219,8 @@
   }
 
   function addEvaluation(text) {
-    // შეფასება ხშირად იწყება "## შეფასება"-თი — მის წინ არსებულ ტექსტს (მადლობა) ცალკე ბუშტად ვაჩვენებთ
-    const idx = text.search(/^#{1,4}\s/m);
+    // Show the thank-you text before the evaluation as a normal bubble
+    const idx = text.search(/^(#{1,4}\s|\*\*შეფასება\*\*)/m);
     if (idx > 0) {
       addMessage(text.slice(0, idx).trim(), "ai");
       text = text.slice(idx);
@@ -306,7 +306,7 @@
     } catch (err) {
       hideTyping();
       addMessage(err.message, "error");
-      input.value = text; // პასუხი რომ არ დაიკარგოს
+      input.value = text; // keep the answer so it can be resent
     } finally {
       setBusy(false);
       if (sessionId) input.focus();
@@ -322,6 +322,26 @@
   $("restartBtn").addEventListener("click", startInterview);
   $("chatForm").addEventListener("submit", sendMessage);
   input.addEventListener("input", autoResize);
+  // Answers must be typed by the candidate: block paste and drag-and-drop
+  ["paste", "drop"].forEach((evt) => input.addEventListener(evt, (e) => {
+    e.preventDefault();
+    showHint("ჩასმა გამორთულია — გთხოვთ, პასუხი საკუთარი სიტყვებით დაწეროთ.");
+  }));
+
+  let hintTimer;
+  function showHint(text) {
+    const s = $("status");
+    const placeholder = input.dataset.placeholder || (input.dataset.placeholder = input.placeholder);
+    s.textContent = text;
+    s.style.color = "var(--danger)";
+    if (!input.value) input.placeholder = text;
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => {
+      s.style.color = "";
+      input.placeholder = placeholder;
+      setBusy(busy);
+    }, 3000);
+  }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) sendMessage(e);
   });

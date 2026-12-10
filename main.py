@@ -1,4 +1,4 @@
-"""აპლიკაციის შესასვლელი წერტილი. გაშვება: uvicorn main:app --reload"""
+"""Application entry point. Run with: uvicorn main:app --reload"""
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse

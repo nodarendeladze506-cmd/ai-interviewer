@@ -1,4 +1,4 @@
-"""მოთხოვნისა და პასუხის მოდელები (Pydantic)."""
+"""Request and response models (Pydantic)."""
 
 from pydantic import BaseModel
 

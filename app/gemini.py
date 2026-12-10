@@ -1,4 +1,4 @@
-"""Gemini-სთან კავშირი (REST API, v1beta)."""
+"""Gemini client (REST API, v1beta) with model fallback."""
 
 import json
 import urllib.error
@@ -11,7 +11,7 @@ from app.prompts import SYSTEM_INSTRUCTION
 
 
 def call_gemini(history: list[dict]) -> str:
-    """უგზავნის დიალოგის ისტორიას Gemini-ს და აბრუნებს პასუხის ტექსტს."""
+    """Send the conversation history to Gemini and return the reply text."""
     body = json.dumps({
         "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
         "contents": history,

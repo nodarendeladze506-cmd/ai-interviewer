@@ -1,4 +1,4 @@
-"""API როუტები: /start და /chat."""
+"""API routes: /start and /chat."""
 
 from fastapi import APIRouter, HTTPException
 

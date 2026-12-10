@@ -1,21 +1,21 @@
-"""გასაუბრების სესიები და დიალოგის ლოგიკა."""
+"""Interview sessions and conversation logic."""
 
 import uuid
 
 from app.config import END_MARKER
 from app.gemini import call_gemini
 
-# session_id -> {"history": [...], "finished": bool}  (მეხსიერებაში; რესტარტზე იშლება)
 sessions: dict[str, dict] = {}
+"""In-memory store: session_id -> {"history": [...], "finished": bool}. Cleared on restart."""
 
 
 def ask(session: dict, message: str) -> tuple[str, bool]:
-    """ამატებს შეტყობინებას ისტორიაში და აბრუნებს (AI-ს პასუხი, დასრულდა თუ არა)."""
+    """Add the message to history and return (AI reply, is_finished)."""
     session["history"].append({"role": "user", "parts": [{"text": message}]})
     try:
         text = call_gemini(session["history"])
     except Exception:
-        session["history"].pop()  # წარუმატებელი მცდელობა ისტორიაში არ დარჩეს
+        session["history"].pop()
         raise
     session["history"].append({"role": "model", "parts": [{"text": text}]})
     finished = END_MARKER in text
@@ -23,7 +23,7 @@ def ask(session: dict, message: str) -> tuple[str, bool]:
 
 
 def start_session() -> tuple[str, str]:
-    """ქმნის ახალ სესიას და აბრუნებს (session_id, AI-ს მისალმება)."""
+    """Create a new session and return (session_id, AI greeting)."""
     session = {"history": [], "finished": False}
     reply, _ = ask(session, "გამარჯობა, მზად ვარ გასაუბრების დასაწყებად.")
     session_id = str(uuid.uuid4())

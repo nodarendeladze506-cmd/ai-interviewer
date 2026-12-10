@@ -1,4 +1,4 @@
-"""პარამეტრები: API გასაღები, მოდელები, ცოდნის ბაზა."""
+"""Settings: API key, models, knowledge base."""
 
 import os
 from pathlib import Path
@@ -8,11 +8,10 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
-API_KEY = os.getenv("GEMINI_API_KEY")
+API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 if not API_KEY or API_KEY == "...":
     raise RuntimeError("GEMINI_API_KEY ვერ მოიძებნა. შექმენით .env ფაილი (იხ. .env.example).")
 
-# თუ პირველი მოდელი არ პასუხობს, მეორეს ვცდით და ა.შ.
 MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 TIMEOUT_SECONDS = 40
