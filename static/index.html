@@ -131,9 +131,24 @@
   button:hover:not(:disabled) { background: var(--accent-dark); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .center { display: flex; justify-content: center; }
+  .icon-btn {
+    width: 48px; height: 48px; padding: 0; flex-shrink: 0;
+    display: grid; place-items: center; font-size: 20px;
+  }
+  .icon-btn.light { background: var(--ai-bubble); color: var(--text); }
+  .icon-btn.light:hover:not(:disabled) { background: var(--border); }
+  #micBtn.recording { background: var(--danger); animation: pulse 1.2s infinite; }
+  .voice-toggle {
+    margin-left: auto; font-size: 13px; padding: 8px 12px; border-radius: 999px;
+    background: var(--ai-bubble); color: var(--text); font-weight: 500;
+  }
+  .voice-toggle:hover:not(:disabled) { background: var(--border); }
+  .status { margin-left: 0; }
+  .mic-hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; text-align: center; }
   .hidden { display: none !important; }
 
   @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .5); } 50% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); } }
   @keyframes blink { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
   @media (max-width: 600px) {
     body { padding: 0; }
@@ -151,6 +166,7 @@
       <h1>AI გამსაუბრებელი</h1>
       <p>Junior Python Backend Developer</p>
     </div>
+    <button class="voice-toggle" id="voiceBtn" title="AI-ს ხმა">🔊 ხმა ჩართულია</button>
     <div class="status" id="status"></div>
   </header>
 
@@ -158,16 +174,19 @@
     <div class="welcome" id="welcome">
       <h2>მოგესალმებით! 👋</h2>
       <p>ეს არის გასაუბრების პირველი ეტაპი. AI გამსაუბრებელი დაგისვამთ 5 ტექნიკურ კითხვას,
-        ბოლოს კი მიიღებთ შეფასებას. უპასუხეთ თავისუფლად, საკუთარი სიტყვებით.</p>
+        ბოლოს კი მიიღებთ შეფასებას. გამსაუბრებელი კითხვებს ხმამაღლა გეტყვით — უპასუხეთ ხმით 🎤
+        ან დაწერეთ, თავისუფლად, საკუთარი სიტყვებით.</p>
       <button id="startBtn">ინტერვიუს დაწყება</button>
     </div>
   </div>
 
   <footer id="inputBar" class="hidden">
     <form id="chatForm">
+      <button type="button" class="icon-btn light" id="micBtn" title="ხმით პასუხი">🎤</button>
       <textarea id="input" rows="1" placeholder="დაწერეთ პასუხი... (Enter — გაგზავნა, Shift+Enter — ახალი ხაზი)"></textarea>
       <button type="submit" id="sendBtn">გაგზავნა</button>
     </form>
+    <p class="mic-hint" id="micHint">🎤 დააჭირეთ მიკროფონს, ისაუბრეთ და პასუხის დასრულებისას ისევ დააჭირეთ.</p>
   </footer>
 
   <footer id="restartBar" class="hidden center">
@@ -181,6 +200,9 @@
   const input = $("input");
   let sessionId = null;
   let busy = false;
+  let speaking = false;
+  let recorder = null;
+  let voiceOn = localStorage.getItem("voiceOn") !== "0";
 
   function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -213,7 +235,8 @@
   function addMessage(text, who) {
     const div = document.createElement("div");
     div.className = `msg ${who}`;
-    div.textContent = text;
+    if (who === "ai") div.innerHTML = escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    else div.textContent = text;
     messagesEl.appendChild(div);
     scrollDown();
   }
@@ -246,8 +269,9 @@
   function setBusy(b) {
     busy = b;
     $("sendBtn").disabled = b;
+    $("micBtn").disabled = b && !recorder;
     if ($("startBtn")) $("startBtn").disabled = b;
-    $("status").textContent = b ? "წერს..." : (sessionId ? "გასაუბრება მიმდინარეობს" : "");
+    $("status").textContent = b ? "წერს..." : (speaking ? "საუბრობს..." : (sessionId ? "გასაუბრება მიმდინარეობს" : ""));
   }
 
   async function api(path, body) {
@@ -263,6 +287,7 @@
 
   async function startInterview() {
     if (busy) return;
+    stopSpeaking();
     messagesEl.innerHTML = "";
     $("restartBar").classList.add("hidden");
     setBusy(true);
@@ -272,6 +297,7 @@
       sessionId = data.session_id;
       hideTyping();
       addMessage(data.reply, "ai");
+      speak(data.reply);
       $("inputBar").classList.remove("hidden");
       input.focus();
     } catch (err) {
@@ -283,12 +309,12 @@
     }
   }
 
-  async function sendMessage(e) {
+  async function sendMessage(e, spokenText) {
     e?.preventDefault();
-    const text = input.value.trim();
+    const text = (spokenText ?? input.value).trim();
     if (!text || busy || !sessionId) return;
-    addMessage(text, "user");
-    input.value = "";
+    addMessage(spokenText ? "🎤 " + text : text, "user");
+    if (!spokenText) input.value = "";
     autoResize();
     setBusy(true);
     showTyping();
@@ -297,16 +323,19 @@
       hideTyping();
       if (data.is_finished) {
         addEvaluation(data.reply);
+        speakFinal(data.reply);
         sessionId = null;
         $("inputBar").classList.add("hidden");
         $("restartBar").classList.remove("hidden");
       } else {
         addMessage(data.reply, "ai");
+        speak(data.reply);
       }
     } catch (err) {
       hideTyping();
       addMessage(err.message, "error");
       input.value = text; // keep the answer so it can be resent
+      autoResize();
     } finally {
       setBusy(false);
       if (sessionId) input.focus();
@@ -344,6 +373,202 @@
   }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) sendMessage(e);
+  });
+
+  // ---------- Voice output (TTS) ----------
+  let audio = null;
+  let speakToken = 0;
+
+  function updateVoiceBtn() {
+    $("voiceBtn").textContent = voiceOn ? "🔊 ხმა ჩართულია" : "🔇 ხმა გამორთულია";
+  }
+  $("voiceBtn").addEventListener("click", () => {
+    voiceOn = !voiceOn;
+    localStorage.setItem("voiceOn", voiceOn ? "1" : "0");
+    if (!voiceOn) stopSpeaking();
+    updateVoiceBtn();
+  });
+  updateVoiceBtn();
+
+  // Text that sounds natural when read aloud: no markdown symbols, "2/5" -> "2 5-დან"
+  function toSpeech(text) {
+    return text
+      .replace(/[*#_`>]/g, "")
+      .replace(/(\d+)\s*\/\s*(\d+)/g, "$2-დან $1")
+      .replace(/\n{2,}/g, "\n")
+      .trim();
+  }
+
+  function stopSpeaking() {
+    speakToken++;
+    if (audio) { audio.pause(); audio.src = ""; audio = null; }
+    speaking = false;
+    setBusy(busy);
+  }
+
+  async function speak(text) {
+    if (!voiceOn || !sessionId) return;
+    stopSpeaking();
+    const sid = sessionId;
+    const token = ++speakToken;
+    try {
+      const res = await fetch("/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sid, text: toSpeech(text).slice(0, 3000) }),
+      });
+      if (!res.ok) throw new Error(`TTS ${res.status}`);
+      const blob = await res.blob();
+      if (token !== speakToken || recorder || !voiceOn) return; // superseded
+      audio = new Audio(URL.createObjectURL(blob));
+      audio.onended = () => { speaking = false; audio = null; setBusy(busy); };
+      speaking = true;
+      setBusy(busy);
+      await audio.play();
+    } catch (err) {
+      console.warn("TTS failed:", err);
+      speaking = false;
+      setBusy(busy);
+      showHint("ხმის გენერაცია ვერ მოხერხდა — კითხვა წაიკითხეთ ეკრანზე.");
+    }
+  }
+
+  // After the interview, read only the closing words, not the whole evaluation
+  function speakFinal(reply) {
+    const idx = reply.search(/^(#{1,4}\s|\*\*შეფასება\*\*)/m);
+    const closing = idx > 0 ? reply.slice(0, idx) : "";
+    speak((closing + "\nთქვენი შეფასება ეკრანზეა. წარმატებებს გისურვებთ!").trim());
+  }
+
+  // ---------- Voice input (STT): record WAV in the browser ----------
+  const TARGET_RATE = 16000;
+  const MAX_SECONDS = 120;
+
+  async function startRecording() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showHint("ამ ბრაუზერში მიკროფონი მიუწვდომელია — გამოიყენეთ Chrome.");
+      return;
+    }
+    stopSpeaking();
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+      });
+    } catch {
+      showHint("მიკროფონზე წვდომა არ არის — დაუშვით ბრაუზერის პარამეტრებში.");
+      return;
+    }
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    const chunks = [];
+    processor.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    source.connect(processor);
+    processor.connect(mute);
+    mute.connect(ctx.destination);
+    const timer = setTimeout(stopRecording, MAX_SECONDS * 1000);
+    recorder = { stream, ctx, source, processor, chunks, timer, started: Date.now() };
+    $("micBtn").classList.add("recording");
+    $("micBtn").textContent = "⏹";
+    $("micBtn").title = "დასრულება";
+    $("status").textContent = "ისმენს... 🎙️";
+    $("sendBtn").disabled = true;
+    input.disabled = true;
+  }
+
+  async function stopRecording() {
+    if (!recorder) return;
+    const r = recorder;
+    recorder = null;
+    clearTimeout(r.timer);
+    r.processor.disconnect();
+    r.source.disconnect();
+    r.stream.getTracks().forEach((t) => t.stop());
+    const rate = r.ctx.sampleRate;
+    r.ctx.close();
+    $("micBtn").classList.remove("recording");
+    $("micBtn").textContent = "🎤";
+    $("micBtn").title = "ხმით პასუხი";
+    input.disabled = false;
+
+    if (Date.now() - r.started < 700) {
+      setBusy(false);
+      showHint("ჩანაწერი ძალიან მოკლეა — დააჭირეთ, ისაუბრეთ და შემდეგ ისევ დააჭირეთ.");
+      return;
+    }
+    const wav = encodeWav(downsample(mergeChunks(r.chunks), rate, TARGET_RATE), TARGET_RATE);
+    setBusy(true);
+    $("status").textContent = "ამოიცნობს...";
+    showTyping();
+    let text = "";
+    try {
+      const data = await api("/transcribe", { session_id: sessionId, audio: await toBase64(wav), mime_type: "audio/wav" });
+      text = data.text.trim();
+    } catch (err) {
+      hideTyping();
+      setBusy(false);
+      addMessage(err.message, "error");
+      return;
+    }
+    hideTyping();
+    setBusy(false);
+    if (!text) {
+      showHint("ხმა ვერ გავიგე — სცადეთ ხელახლა, ცოტა უფრო ხმამაღლა.");
+      return;
+    }
+    sendMessage(null, text);
+  }
+
+  function mergeChunks(chunks) {
+    const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    let offset = 0;
+    for (const c of chunks) { out.set(c, offset); offset += c.length; }
+    return out;
+  }
+
+  function downsample(data, from, to) {
+    if (from <= to) return data;
+    const ratio = from / to;
+    const out = new Float32Array(Math.floor(data.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const start = Math.floor(i * ratio), end = Math.min(Math.floor((i + 1) * ratio), data.length);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += data[j];
+      out[i] = sum / Math.max(1, end - start);
+    }
+    return out;
+  }
+
+  function encodeWav(samples, rate) {
+    const buf = new ArrayBuffer(44 + samples.length * 2);
+    const v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE");
+    str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) {
+      const x = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  function toBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  $("micBtn").addEventListener("click", () => {
+    if (recorder) stopRecording();
+    else if (!busy && sessionId) startRecording();
   });
 </script>
 </body>

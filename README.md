@@ -14,7 +14,8 @@ app/
   gemini.py          # Gemini-სთან კავშირი
   interview.py       # სესიები და დიალოგის ლოგიკა
   schemas.py         # მოთხოვნის/პასუხის მოდელები
-  routes.py          # API როუტები: /start, /chat
+  voice.py           # ხმა: მეტყველება → ტექსტი (STT) და ტექსტი → მეტყველება (TTS)
+  routes.py          # API როუტები: /start, /chat, /transcribe, /speak
 knowledge_base.txt   # ვაკანსია, კითხვები, შეფასების კრიტერიუმები
 static/index.html    # ჩატის ინტერფეისი
 ```
@@ -50,6 +51,17 @@ uvicorn main:app --reload
 |---|---|---|---|
 | `POST` | `/start` | — | `session_id`, `reply` |
 | `POST` | `/chat`  | `session_id`, `message` | `reply`, `is_finished` |
+| `POST` | `/transcribe` | `session_id`, `audio` (base64 WAV), `mime_type` | `text` |
+| `POST` | `/speak` | `session_id`, `text` | WAV აუდიო |
+
+## ხმოვანი რეჟიმი
+
+კასკადური სქემა: **STT → LLM → TTS**.
+1. ბრაუზერი მიკროფონიდან იწერს WAV-ს და აგზავნის `/transcribe`-ზე. Gemini აუდიოს ტექსტად აქცევს.
+2. ტექსტი მიდის `/chat`-ზე, როგორც ჩვეულებრივი პასუხი (LLM).
+3. AI-ს პასუხი მიდის `/speak`-ზე. Gemini TTS ტექსტს აქცევს ხმად და ბრაუზერი უკრავს.
+
+მიკროფონი მუშაობს მხოლოდ HTTPS-ზე ან `localhost`-ზე. TTS მოდელები და ხმა იცვლება `app/config.py`-ში (`TTS_MODELS`, `TTS_VOICE`).
 
 ## შენიშვნები
 

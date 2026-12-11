@@ -16,6 +16,10 @@ MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-lat
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 TIMEOUT_SECONDS = 40
 
+TTS_MODELS = ["gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-flash-lite-preview-tts"]
+TTS_VOICE = "Kore"
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
+
 END_MARKER = "[[INTERVIEW_FINISHED]]"
 
 KNOWLEDGE_BASE = (BASE_DIR / "knowledge_base.txt").read_text(encoding="utf-8")
