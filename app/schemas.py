@@ -1,6 +1,19 @@
 """Request and response models (Pydantic)."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+class CvFile(BaseModel):
+    name: str = Field(max_length=255)
+    data: str
+
+
+class StartRequest(BaseModel):
+    vacancy: str = Field(min_length=30, max_length=10000)
+    mode: Literal["technical", "intro"] = "technical"
+    cv: CvFile | None = None
 
 
 class StartResponse(BaseModel):

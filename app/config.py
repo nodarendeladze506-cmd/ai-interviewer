@@ -1,4 +1,4 @@
-"""Settings: API key, models, knowledge base."""
+"""Settings: API key, models, knowledge base, sample vacancy."""
 
 import os
 from pathlib import Path
@@ -19,7 +19,10 @@ TIMEOUT_SECONDS = 40
 TTS_MODELS = ["gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-flash-lite-preview-tts"]
 TTS_VOICE = "Kore"
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
+MAX_CV_BYTES = 5 * 1024 * 1024
+MAX_CV_CHARS = 15000
 
 END_MARKER = "[[INTERVIEW_FINISHED]]"
 
 KNOWLEDGE_BASE = (BASE_DIR / "knowledge_base.txt").read_text(encoding="utf-8")
+SAMPLE_VACANCY = (BASE_DIR / "sample_vacancy.txt").read_text(encoding="utf-8")

@@ -1,13 +1,15 @@
-"""API routes: /start, /chat, /transcribe, /speak."""
+"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak."""
 
 from fastapi import APIRouter, HTTPException, Response
 
-from app.config import MAX_AUDIO_BYTES
+from app.config import MAX_AUDIO_BYTES, SAMPLE_VACANCY
+from app.cv import extract_cv_text
 from app.interview import ask, sessions, start_session
 from app.schemas import (
     ChatRequest,
     ChatResponse,
     SpeakRequest,
+    StartRequest,
     StartResponse,
     TranscribeRequest,
     TranscribeResponse,
@@ -24,9 +26,18 @@ def get_session(session_id: str) -> dict:
     return session
 
 
+@router.get("/sample-vacancy")
+def sample_vacancy():
+    return {"text": SAMPLE_VACANCY}
+
+
 @router.post("/start", response_model=StartResponse)
-def start():
-    session_id, reply = start_session()
+def start(req: StartRequest):
+    vacancy = req.vacancy.strip()
+    if len(vacancy) < 30:
+        raise HTTPException(status_code=400, detail="ვაკანსიის ტექსტი ძალიან მოკლეა.")
+    cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
+    session_id, reply = start_session(vacancy, req.mode, cv_text)
     return StartResponse(session_id=session_id, reply=reply)
 
 

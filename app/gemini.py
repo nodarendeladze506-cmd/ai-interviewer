@@ -8,7 +8,6 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from app.config import API_KEY, API_URL, MODELS, TIMEOUT_SECONDS
-from app.prompts import SYSTEM_INSTRUCTION
 
 
 def generate(models: list[str], body: dict, extract: Callable[[list[dict]], Any], label: str) -> Any:
@@ -47,10 +46,10 @@ def parts_text(parts: list[dict]) -> str | None:
     return text or None
 
 
-def call_gemini(history: list[dict]) -> str:
-    """Send the conversation history to Gemini and return the reply text."""
+def call_gemini(history: list[dict], instruction: str) -> str:
+    """Send the system instruction and conversation history to Gemini and return the reply text."""
     body = {
-        "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+        "system_instruction": {"parts": [{"text": instruction}]},
         "contents": history,
         "generationConfig": {"temperature": 0.7},
     }

@@ -54,7 +54,7 @@
     color: #fff; display: grid; place-items: center;
     font-weight: 700; font-size: 15px; flex-shrink: 0;
   }
-  header h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap; }
   header p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
   .status { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
 
@@ -68,11 +68,35 @@
   }
   .welcome {
     margin: auto;
-    text-align: center;
-    max-width: 440px;
+    width: 100%;
+    max-width: 560px;
   }
-  .welcome h2 { font-size: 22px; margin: 0 0 10px; }
-  .welcome p { color: var(--muted); line-height: 1.6; margin: 0 0 24px; font-size: 15px; }
+  .welcome h2 { font-size: 22px; margin: 0 0 8px; text-align: center; }
+  .welcome > p { color: var(--muted); line-height: 1.6; margin: 0 0 20px; font-size: 15px; text-align: center; }
+  .field-label { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 14px; margin: 0 0 6px; }
+  .link-btn { background: none; color: var(--accent); padding: 0; font-size: 13px; font-weight: 500; }
+  .link-btn:hover:not(:disabled) { background: none; text-decoration: underline; }
+  #vacancy { width: 100%; max-height: none; min-height: 170px; font-size: 14px; line-height: 1.5; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 20px; }
+  .mode {
+    border: 2px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .mode input { display: none; }
+  .mode strong { display: block; font-size: 15px; }
+  .mode span { font-size: 13px; color: var(--muted); }
+  .mode:has(input:checked) { border-color: var(--accent); background: #eef2ff; }
+  #startBtn { width: 100%; }
+  .cv-box {
+    margin-top: 16px; border: 2px dashed var(--border); border-radius: 12px; padding: 12px 14px;
+    display: flex; align-items: center; gap: 10px; cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .cv-box:hover, .cv-box.drag { border-color: var(--accent); background: #f7f7ff; }
+  .cv-box.has-file { border-style: solid; border-color: var(--accent); background: #eef2ff; }
+  .cv-box .cv-text { flex: 1; font-size: 14px; }
+  .cv-box .cv-text small { display: block; color: var(--muted); font-size: 12px; }
+  #cvRemove { background: none; color: var(--muted); padding: 4px 8px; font-size: 16px; }
+  #cvRemove:hover { background: var(--border); }
 
   .msg {
     max-width: 82%;
@@ -143,7 +167,8 @@
     background: var(--ai-bubble); color: var(--text); font-weight: 500;
   }
   .voice-toggle:hover:not(:disabled) { background: var(--border); }
-  .status { margin-left: 0; }
+  .status { margin-left: 0; max-width: 240px; }
+  .voice-toggle { white-space: nowrap; }
   .mic-hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; text-align: center; }
   .hidden { display: none !important; }
 
@@ -164,7 +189,7 @@
     <div class="avatar">AI</div>
     <div>
       <h1>AI გამსაუბრებელი</h1>
-      <p>Junior Python Backend Developer</p>
+      <p id="position">გასაუბრება ვაკანსიაზე</p>
     </div>
     <button class="voice-toggle" id="voiceBtn" title="AI-ს ხმა">🔊 ხმა ჩართულია</button>
     <div class="status" id="status"></div>
@@ -173,9 +198,32 @@
   <div id="messages">
     <div class="welcome" id="welcome">
       <h2>მოგესალმებით! 👋</h2>
-      <p>ეს არის გასაუბრების პირველი ეტაპი. AI გამსაუბრებელი დაგისვამთ 5 ტექნიკურ კითხვას,
-        ბოლოს კი მიიღებთ შეფასებას. გამსაუბრებელი კითხვებს ხმამაღლა გეტყვით — უპასუხეთ ხმით 🎤
-        ან დაწერეთ, თავისუფლად, საკუთარი სიტყვებით.</p>
+      <p>ჩასვით ვაკანსიის ტექსტი და აირჩიეთ გასაუბრების ტიპი. AI გამსაუბრებელი დაგისვამთ 5 კითხვას
+        (ხმამაღლა 🔊), თქვენ უპასუხეთ ხმით 🎤 ან წერილობით, ბოლოს კი მიიღებთ შეფასებას.</p>
+      <div class="field-label">
+        <span>ვაკანსიის ტექსტი</span>
+        <button type="button" class="link-btn" id="sampleBtn">მაგალითის ჩასმა</button>
+      </div>
+      <textarea id="vacancy" placeholder="ჩასვით ვაკანსიის აღწერა: პოზიცია, კომპანია, მოვალეობები, მოთხოვნები..."></textarea>
+      <label class="cv-box" id="cvBox">
+        <span style="font-size:22px">📄</span>
+        <span class="cv-text"><strong id="cvName">CV-ს ატვირთვა (არასავალდებულო)</strong>
+          <small id="cvInfo">PDF, Word (DOCX), TXT ან ფოტო · მაქს. 5 MB · კითხვები CV-საც მოერგება</small></span>
+        <button type="button" id="cvRemove" class="hidden" title="წაშლა">✕</button>
+        <input type="file" id="cvInput" accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp" hidden>
+      </label>
+      <div class="modes">
+        <label class="mode">
+          <input type="radio" name="mode" value="technical" checked>
+          <strong>🛠️ ტექნიკური</strong>
+          <span>პროფესიული ცოდნა და პრაქტიკული ქეისი</span>
+        </label>
+        <label class="mode">
+          <input type="radio" name="mode" value="intro">
+          <strong>🤝 გაცნობითი</strong>
+          <span>მოტივაცია, გამოცდილება, პიროვნული უნარები</span>
+        </label>
+      </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
     </div>
   </div>
@@ -271,7 +319,7 @@
     $("sendBtn").disabled = b;
     $("micBtn").disabled = b && !recorder;
     if ($("startBtn")) $("startBtn").disabled = b;
-    $("status").textContent = b ? "წერს..." : (speaking ? "საუბრობს..." : (sessionId ? "გასაუბრება მიმდინარეობს" : ""));
+    $("status").textContent = recorder ? "ისმენს... 🎙️" : b ? "წერს..." : (speaking ? "საუბრობს..." : (sessionId ? "გასაუბრება მიმდინარეობს" : ""));
   }
 
   async function api(path, body) {
@@ -281,19 +329,60 @@
       body: JSON.stringify(body || {}),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `შეცდომა (${res.status})`);
+    if (!res.ok) {
+      const msg = typeof data.detail === "string" ? data.detail : "არასწორი მონაცემები. შეამოწმეთ ველები.";
+      throw new Error(res.status === 422 ? msg : (data.detail ? msg : `შეცდომა (${res.status})`));
+    }
     return data;
+  }
+
+  const welcomeEl = $("welcome");
+
+  // Header subtitle: first meaningful line of the vacancy text
+  function positionTitle(text) {
+    const line = text.split("\n").map((l) => l.trim()).find((l) => l.length > 2) || "";
+    const title = line.replace(/^(ვაკანსია|პოზიცია|vacancy|position)\s*[:\-–]\s*/i, "");
+    return title.length > 70 ? title.slice(0, 67) + "..." : title;
+  }
+
+  function showSetup() {
+    stopSpeaking();
+    sessionId = null;
+    messagesEl.innerHTML = "";
+    messagesEl.appendChild(welcomeEl);
+    $("restartBar").classList.add("hidden");
+    $("inputBar").classList.add("hidden");
+    $("position").textContent = "გასაუბრება ვაკანსიაზე";
+    setBusy(false);
   }
 
   async function startInterview() {
     if (busy) return;
+    const vacancy = $("vacancy").value.trim();
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    if (vacancy.length < 30) {
+      showHint("ჩასვით ვაკანსიის ტექსტი ან დააჭირეთ „მაგალითის ჩასმა“.");
+      $("vacancy").focus();
+      return;
+    }
+    let cv = null;
+    if (cvFile) {
+      try {
+        cv = { name: cvFile.name, data: await toBase64(cvFile) };
+      } catch {
+        showHint("CV ფაილი ვერ წავიკითხე.");
+        return;
+      }
+    }
     stopSpeaking();
     messagesEl.innerHTML = "";
     $("restartBar").classList.add("hidden");
+    $("position").textContent = (mode === "intro" ? "გაცნობითი · " : "ტექნიკური · ") + positionTitle(vacancy);
     setBusy(true);
     showTyping();
     try {
-      const data = await api("/start");
+      if (cv) $("status").textContent = "CV-ს კითხულობს...";
+      const data = await api("/start", { vacancy, mode, cv });
       sessionId = data.session_id;
       hideTyping();
       addMessage(data.reply, "ai");
@@ -348,7 +437,38 @@
   }
 
   $("startBtn").addEventListener("click", startInterview);
-  $("restartBtn").addEventListener("click", startInterview);
+  $("restartBtn").addEventListener("click", showSetup);
+
+  // ---------- CV upload ----------
+  const CV_MAX = 5 * 1024 * 1024;
+  const CV_EXT = /\.(pdf|docx|txt|png|jpe?g|webp)$/i;
+  let cvFile = null;
+
+  function setCv(file) {
+    if (file && !CV_EXT.test(file.name)) { showHint("CV: გამოიყენეთ PDF, DOCX, TXT ან სურათი."); return; }
+    if (file && file.size > CV_MAX) { showHint("CV ფაილი 5 MB-ზე დიდია."); return; }
+    cvFile = file || null;
+    $("cvInput").value = "";
+    $("cvBox").classList.toggle("has-file", !!cvFile);
+    $("cvRemove").classList.toggle("hidden", !cvFile);
+    $("cvName").textContent = cvFile ? cvFile.name : "CV-ს ატვირთვა (არასავალდებულო)";
+    $("cvInfo").textContent = cvFile
+      ? `${Math.max(1, Math.round(cvFile.size / 1024))} KB · კითხვები CV-საც მოერგება`
+      : "PDF, Word (DOCX), TXT ან ფოტო · მაქს. 5 MB · კითხვები CV-საც მოერგება";
+  }
+  $("cvInput").addEventListener("change", (e) => setCv(e.target.files[0]));
+  $("cvRemove").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); setCv(null); });
+  ["dragover", "dragenter"].forEach((t) => $("cvBox").addEventListener(t, (e) => { e.preventDefault(); $("cvBox").classList.add("drag"); }));
+  ["dragleave", "drop"].forEach((t) => $("cvBox").addEventListener(t, () => $("cvBox").classList.remove("drag")));
+  $("cvBox").addEventListener("drop", (e) => { e.preventDefault(); setCv(e.dataTransfer.files[0]); });
+  $("sampleBtn").addEventListener("click", async () => {
+    try {
+      const res = await fetch("/sample-vacancy");
+      $("vacancy").value = (await res.json()).text;
+    } catch {
+      showHint("მაგალითი ვერ ჩაიტვირთა.");
+    }
+  });
   $("chatForm").addEventListener("submit", sendMessage);
   input.addEventListener("input", autoResize);
   // Answers must be typed by the candidate: block paste and drag-and-drop
@@ -363,7 +483,7 @@
     const placeholder = input.dataset.placeholder || (input.dataset.placeholder = input.placeholder);
     s.textContent = text;
     s.style.color = "var(--danger)";
-    if (!input.value) input.placeholder = text;
+    if (input && !input.value) input.placeholder = text;
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => {
       s.style.color = "";
