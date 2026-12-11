@@ -44,3 +44,24 @@ class TranscribeResponse(BaseModel):
 class SpeakRequest(BaseModel):
     session_id: str
     text: str = Field(max_length=3000)
+
+
+class SearchRequest(BaseModel):
+    vacancy: str = Field(min_length=30, max_length=10000)
+    top_k: int = Field(default=5, ge=1, le=10)
+    mode: Literal["technical", "intro"] | None = None
+
+
+class CandidateHit(BaseModel):
+    id: str
+    label: str
+    vacancy: str
+    mode: str
+    score: float
+    similarity: float
+    created_at: str
+
+
+class SearchResponse(BaseModel):
+    results: list[CandidateHit]
+    summary: str

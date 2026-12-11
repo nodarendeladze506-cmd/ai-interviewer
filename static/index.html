@@ -171,6 +171,10 @@
   .voice-toggle { white-space: nowrap; }
   .mic-hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; text-align: center; }
   .hidden { display: none !important; }
+  .search-link { display: block; margin: 14px auto 0; }
+  .cand { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin: 8px 0; background: var(--card); }
+  .cand-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  .cand small { color: var(--muted); }
 
   @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
   @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .5); } 50% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); } }
@@ -225,6 +229,7 @@
         </label>
       </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
+      <button type="button" class="link-btn search-link" id="searchBtn">🔍 HR: ამ ვაკანსიისთვის შესაბამისი კანდიდატების ძებნა</button>
     </div>
   </div>
 
@@ -436,6 +441,48 @@
     input.style.height = Math.min(input.scrollHeight, 160) + "px";
   }
 
+  // ---------- HR: candidate search (vector DB + RAG) ----------
+  async function searchCandidates() {
+    if (busy) return;
+    const vacancy = $("vacancy").value.trim();
+    if (vacancy.length < 30) {
+      showHint("ძებნისთვის ჯერ ჩასვით ვაკანსიის ტექსტი.");
+      $("vacancy").focus();
+      return;
+    }
+    stopSpeaking();
+    messagesEl.innerHTML = "";
+    $("position").textContent = "კანდიდატების ძებნა · " + positionTitle(vacancy);
+    setBusy(true);
+    $("status").textContent = "ეძებს...";
+    showTyping();
+    try {
+      const data = await api("/candidates/search", { vacancy, top_k: 5 });
+      hideTyping();
+      const div = document.createElement("div");
+      div.className = "evaluation";
+      let html = `<h3>🔍 ნაპოვნი კანდიდატები: ${data.results.length}</h3>`;
+      data.results.forEach((c, i) => {
+        const score = c.score >= 0 ? `${c.score}/10` : "—";
+        const type = c.mode === "intro" ? "გაცნობითი" : "ტექნიკური";
+        html += `<div class="cand"><div class="cand-top"><span>#${i + 1} ${escapeHtml(c.label)}</span>
+          <span>შესაბამისობა ${Math.round(c.similarity * 100)}%</span></div>
+          <small>ქულა: ${score} · ${type} · ${escapeHtml(c.vacancy)} · ${c.created_at.slice(0, 10)}</small></div>`;
+      });
+      if (data.summary) html += `<h3>🤖 AI-ს დასკვნა</h3>` + renderMarkdown(data.summary);
+      div.innerHTML = html;
+      messagesEl.appendChild(div);
+      scrollDown();
+    } catch (err) {
+      hideTyping();
+      addMessage(err.message, "error");
+    } finally {
+      setBusy(false);
+      $("restartBar").classList.remove("hidden");
+    }
+  }
+
+  $("searchBtn").addEventListener("click", searchCandidates);
   $("startBtn").addEventListener("click", startInterview);
   $("restartBtn").addEventListener("click", showSetup);
 

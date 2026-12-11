@@ -1,6 +1,6 @@
-"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak."""
+"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak, /candidates, /candidates/search."""
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
 
 from app.config import MAX_AUDIO_BYTES, SAMPLE_VACANCY
 from app.cv import extract_cv_text
@@ -8,12 +8,15 @@ from app.interview import ask, sessions, start_session
 from app.schemas import (
     ChatRequest,
     ChatResponse,
+    SearchRequest,
+    SearchResponse,
     SpeakRequest,
     StartRequest,
     StartResponse,
     TranscribeRequest,
     TranscribeResponse,
 )
+from app.vector_store import explain_matches, list_candidates, save_interview, search_candidates
 from app.voice import synthesize, transcribe
 
 router = APIRouter()
@@ -24,6 +27,14 @@ def get_session(session_id: str) -> dict:
     if session is None:
         raise HTTPException(status_code=404, detail="სესია ვერ მოიძებნა. დაიწყეთ ახალი გასაუბრება.")
     return session
+
+
+def save_safely(session_id: str, session: dict, evaluation: str) -> None:
+    """Save to Chroma; an error here must not break the interview."""
+    try:
+        save_interview(session_id, session, evaluation)
+    except Exception as exc:
+        print(f"[Chroma] შენახვა ვერ მოხერხდა: {exc}")
 
 
 @router.get("/sample-vacancy")
@@ -42,7 +53,7 @@ def start(req: StartRequest):
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest):
+def chat(req: ChatRequest, background: BackgroundTasks):
     session = get_session(req.session_id)
     if session["finished"]:
         raise HTTPException(status_code=400, detail="გასაუბრება უკვე დასრულებულია.")
@@ -52,6 +63,9 @@ def chat(req: ChatRequest):
 
     reply, finished = ask(session, message)
     session["finished"] = finished
+    if finished:
+       
+        background.add_task(save_safely, req.session_id, session, reply)
     return ChatResponse(reply=reply, is_finished=finished)
 
 
@@ -74,3 +88,16 @@ def speak(req: SpeakRequest):
     if not text:
         raise HTTPException(status_code=400, detail="ტექსტი ცარიელია.")
     return Response(content=synthesize(text), media_type="audio/wav")
+
+
+@router.get("/candidates")
+def candidates():
+    return {"candidates": list_candidates()}
+
+
+@router.post("/candidates/search", response_model=SearchResponse)
+def search(req: SearchRequest):
+    vacancy = req.vacancy.strip()
+    hits = search_candidates(vacancy, req.top_k, req.mode)
+    summary = explain_matches(vacancy, hits) if hits else "შესაბამისი კანდიდატი ვერ მოიძებნა (ბაზაში ჯერ დასრულებული გასაუბრება არ არის)."
+    return SearchResponse(results=hits, summary=summary)
