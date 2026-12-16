@@ -1,13 +1,23 @@
-"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak, /candidates, /candidates/search."""
+"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak, /candidates, /candidates/search, /metrics, /live."""
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 
-from app.config import MAX_AUDIO_BYTES, SAMPLE_VACANCY
+from app.auth import require_admin
+from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY
 from app.cv import extract_cv_text
-from app.interview import ask, sessions, start_session
+from app.interview import ask, evaluate_live, new_session, reply_live, sessions, start_session
+from app.live import LIVE_RULES, create_token, live_enabled, require_agent
+from app.metrics import record, record_wer, summary
 from app.schemas import (
     ChatRequest,
     ChatResponse,
+    E2ERequest,
+    LiveFinishRequest,
+    LiveFinishResponse,
+    LiveMetricsRequest,
+    LiveReplyRequest,
+    LiveReplyResponse,
+    LiveStartResponse,
     SearchRequest,
     SearchResponse,
     SpeakRequest,
@@ -15,11 +25,20 @@ from app.schemas import (
     StartResponse,
     TranscribeRequest,
     TranscribeResponse,
+    WerRequest,
+    WerResponse,
 )
-from app.vector_store import explain_matches, list_candidates, save_interview, search_candidates
+from app.vector_store import explain_matches, list_candidates, save_interview, search_candidates, storage_name
 from app.voice import synthesize, transcribe
 
 router = APIRouter()
+
+
+def check_audio(audio: str, mime_type: str) -> None:
+    if not mime_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="არასწორი აუდიო ფორმატი.")
+    if not audio or len(audio) * 3 // 4 > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=400, detail="ჩანაწერი ცარიელია ან ზედმეტად გრძელია.")
 
 
 def get_session(session_id: str) -> dict:
@@ -52,6 +71,56 @@ def start(req: StartRequest):
     return StartResponse(session_id=session_id, reply=reply)
 
 
+@router.get("/live/status")
+def live_status():
+    return {"enabled": live_enabled()}
+
+
+@router.post("/live/start", response_model=LiveStartResponse)
+def live_start(req: StartRequest):
+    if not live_enabled():
+        raise HTTPException(status_code=503, detail="LiveKit არ არის დაყენებული (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET .env-ში).")
+    vacancy = req.vacancy.strip()
+    if len(vacancy) < 30:
+        raise HTTPException(status_code=400, detail="ვაკანსიის ტექსტი ძალიან მოკლეა.")
+    cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
+    session_id, _ = new_session(vacancy, req.mode, cv_text, live=True)
+    token = create_token(room=session_id, identity=f"candidate-{session_id[:8]}")
+    return LiveStartResponse(session_id=session_id, url=LIVEKIT_URL, token=token)
+
+
+@router.get("/live/agent/session/{session_id}", dependencies=[Depends(require_agent)])
+def live_agent_session(session_id: str):
+    session = get_session(session_id)
+    return {"instruction": session["instruction"] + LIVE_RULES, "finished": session["finished"]}
+
+
+@router.post("/live/agent/reply", response_model=LiveReplyResponse, dependencies=[Depends(require_agent)])
+def live_agent_reply(req: LiveReplyRequest):
+    session = get_session(req.session_id)
+    if session["finished"]:
+        raise HTTPException(status_code=400, detail="გასაუბრება უკვე დასრულებულია.")
+    text = reply_live(session, [m.model_dump() for m in req.messages], LIVE_RULES)
+    return LiveReplyResponse(text=text)
+
+
+@router.post("/live/agent/finish", response_model=LiveFinishResponse, dependencies=[Depends(require_agent)])
+def live_agent_finish(req: LiveFinishRequest, background: BackgroundTasks):
+    session = get_session(req.session_id)
+    if session["finished"]:
+        raise HTTPException(status_code=400, detail="გასაუბრება უკვე დასრულებულია.")
+    evaluation = evaluate_live(session, [t.model_dump() for t in req.transcript])
+    background.add_task(save_safely, req.session_id, session, evaluation)
+    return LiveFinishResponse(evaluation=evaluation)
+
+
+@router.post("/live/agent/metrics", dependencies=[Depends(require_agent)])
+def live_agent_metrics(req: LiveMetricsRequest):
+    for item in req.items:
+        record(item.stage, item.ms, "LiveKit")
+    return {"ok": True}
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest, background: BackgroundTasks):
     session = get_session(req.session_id)
@@ -74,10 +143,7 @@ def transcribe_audio(req: TranscribeRequest):
     session = get_session(req.session_id)
     if session["finished"]:
         raise HTTPException(status_code=400, detail="გასაუბრება უკვე დასრულებულია.")
-    if not req.mime_type.startswith("audio/"):
-        raise HTTPException(status_code=400, detail="არასწორი აუდიო ფორმატი.")
-    if not req.audio or len(req.audio) * 3 // 4 > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=400, detail="ჩანაწერი ცარიელია ან ზედმეტად გრძელია.")
+    check_audio(req.audio, req.mime_type)
     return TranscribeResponse(text=transcribe(req.audio, req.mime_type))
 
 
@@ -90,14 +156,33 @@ def speak(req: SpeakRequest):
     return Response(content=synthesize(text), media_type="audio/wav")
 
 
-@router.get("/candidates")
+@router.get("/candidates", dependencies=[Depends(require_admin)])
 def candidates():
-    return {"candidates": list_candidates()}
+    return {"storage": storage_name(), "candidates": list_candidates()}
 
 
-@router.post("/candidates/search", response_model=SearchResponse)
+@router.post("/candidates/search", response_model=SearchResponse, dependencies=[Depends(require_admin)])
 def search(req: SearchRequest):
     vacancy = req.vacancy.strip()
     hits = search_candidates(vacancy, req.top_k, req.mode)
     summary = explain_matches(vacancy, hits) if hits else "შესაბამისი კანდიდატი ვერ მოიძებნა (ბაზაში ჯერ დასრულებული გასაუბრება არ არის)."
     return SearchResponse(results=hits, summary=summary)
+
+
+@router.get("/metrics")
+def metrics():
+    return summary()
+
+
+@router.post("/metrics/e2e")
+def metrics_e2e(req: E2ERequest):
+    record(req.stage, req.ms)
+    return {"ok": True}
+
+
+@router.post("/metrics/wer", response_model=WerResponse, dependencies=[Depends(require_admin)])
+def metrics_wer(req: WerRequest):
+    check_audio(req.audio, req.mime_type)
+    hypothesis = transcribe(req.audio, req.mime_type)
+    item = record_wer(req.reference, hypothesis)
+    return WerResponse(**{k: item[k] for k in ("reference", "hypothesis", "errors", "words", "wer")})

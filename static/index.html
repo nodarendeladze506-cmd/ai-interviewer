@@ -87,6 +87,16 @@
   .mode span { font-size: 13px; color: var(--muted); }
   .mode:has(input:checked) { border-color: var(--accent); background: #eef2ff; }
   #startBtn { width: 100%; }
+  #liveBtn { width: 100%; margin-top: 10px; background: #0f9d58; }
+  #liveBtn:hover:not(:disabled) { background: #0b7d46; }
+  #liveBar { flex-direction: column; align-items: center; gap: 10px; }
+  #liveBar.hidden { display: none; }
+  .live-state { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #0f9d58; animation: pulse 1.4s infinite; }
+  .live-state.ai .live-dot { background: var(--accent); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+  #hangupBtn { background: #d93025; }
+  #hangupBtn:hover:not(:disabled) { background: #b3261e; }
   .cv-box {
     margin-top: 16px; border: 2px dashed var(--border); border-radius: 12px; padding: 12px 14px;
     display: flex; align-items: center; gap: 10px; cursor: pointer; transition: border-color .15s, background .15s;
@@ -169,6 +179,8 @@
   .voice-toggle:hover:not(:disabled) { background: var(--border); }
   .status { margin-left: 0; max-width: 240px; }
   .voice-toggle { white-space: nowrap; }
+  .metrics-link { text-decoration: none; margin-left: auto; }
+  .metrics-link + .voice-toggle { margin-left: 8px; }
   .mic-hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; text-align: center; }
   .hidden { display: none !important; }
   .search-link { display: block; margin: 14px auto 0; }
@@ -185,6 +197,14 @@
     .msg { max-width: 92%; }
     .status { display: none; }
   }
+
+  dialog.admin-dialog { border: 0; border-radius: 16px; padding: 22px; width: min(360px, 90vw); box-shadow: 0 20px 60px rgba(20, 24, 60, .25); font-family: inherit; }
+  dialog.admin-dialog::backdrop { background: rgba(20, 24, 60, .35); }
+  dialog.admin-dialog h3 { margin: 0 0 6px; font-size: 17px; }
+  dialog.admin-dialog p { margin: 0 0 14px; color: #6b7080; font-size: 14px; }
+  dialog.admin-dialog input { width: 100%; font: inherit; font-size: 15px; border: 1px solid #e4e6ee; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  dialog.admin-dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog.admin-dialog .cancel { background: #f1f2f7; color: #1d2130; }
 </style>
 </head>
 <body>
@@ -195,6 +215,7 @@
       <h1>AI გამსაუბრებელი</h1>
       <p id="position">გასაუბრება ვაკანსიაზე</p>
     </div>
+    <a class="voice-toggle metrics-link" href="/static/metrics.html" target="_blank" title="მეტრიკები">📊</a>
     <button class="voice-toggle" id="voiceBtn" title="AI-ს ხმა">🔊 ხმა ჩართულია</button>
     <div class="status" id="status"></div>
   </header>
@@ -229,6 +250,7 @@
         </label>
       </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
+      <button type="button" id="liveBtn" class="hidden" title="LiveKit: ბუნებრივი საუბარი, AI-ს შეწყვეტინებაც შეგიძლიათ">📞 ცოცხალი ზარი (LiveKit)</button>
       <button type="button" class="link-btn search-link" id="searchBtn">🔍 HR: ამ ვაკანსიისთვის შესაბამისი კანდიდატების ძებნა</button>
     </div>
   </div>
@@ -242,10 +264,27 @@
     <p class="mic-hint" id="micHint">🎤 დააჭირეთ მიკროფონს, ისაუბრეთ და პასუხის დასრულებისას ისევ დააჭირეთ.</p>
   </footer>
 
+  <footer id="liveBar" class="hidden center">
+    <div class="live-state" id="liveState"><span class="live-dot"></span><span id="liveText">ზარი მიმდინარეობს</span></div>
+    <button type="button" id="hangupBtn">📵 ზარის დასრულება</button>
+  </footer>
+
   <footer id="restartBar" class="hidden center">
     <button id="restartBtn">ახლიდან დაწყება</button>
   </footer>
 </div>
+
+<dialog class="admin-dialog" id="adminDialog">
+  <form method="dialog">
+    <h3>🔒 HR-ის შესვლა</h3>
+    <p>ეს ფუნქცია მხოლოდ HR-ისთვისაა. შეიყვანეთ ადმინის პაროლი.</p>
+    <input type="password" id="adminPassword" autocomplete="current-password" placeholder="პაროლი">
+    <div class="row">
+      <button value="cancel" class="cancel" formnovalidate>გაუქმება</button>
+      <button value="ok" id="adminOk">შესვლა</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
   const $ = (id) => document.getElementById(id);
@@ -254,6 +293,18 @@
   let sessionId = null;
   let busy = false;
   let speaking = false;
+  let e2eStart = null;
+
+  function reportE2E(stage) {
+    if (e2eStart === null) return;
+    const ms = Math.round(performance.now() - e2eStart);
+    if (stage === "e2e") e2eStart = null;
+    fetch("/metrics/e2e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stage, ms }),
+    }).catch(() => {});
+  }
   let recorder = null;
   let voiceOn = localStorage.getItem("voiceOn") !== "0";
 
@@ -288,7 +339,7 @@
   function addMessage(text, who) {
     const div = document.createElement("div");
     div.className = `msg ${who}`;
-    if (who === "ai") div.innerHTML = escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    if (who === "ai") div.innerHTML = escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
     else div.textContent = text;
     messagesEl.appendChild(div);
     scrollDown();
@@ -324,19 +375,22 @@
     $("sendBtn").disabled = b;
     $("micBtn").disabled = b && !recorder;
     if ($("startBtn")) $("startBtn").disabled = b;
+    if ($("liveBtn")) $("liveBtn").disabled = b;
     $("status").textContent = recorder ? "ისმენს... 🎙️" : b ? "წერს..." : (speaking ? "საუბრობს..." : (sessionId ? "გასაუბრება მიმდინარეობს" : ""));
   }
 
-  async function api(path, body) {
+  async function api(path, body, extraHeaders) {
     const res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(extraHeaders || {}) },
       body: JSON.stringify(body || {}),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const msg = typeof data.detail === "string" ? data.detail : "არასწორი მონაცემები. შეამოწმეთ ველები.";
-      throw new Error(res.status === 422 ? msg : (data.detail ? msg : `შეცდომა (${res.status})`));
+      const err = new Error(res.status === 422 ? msg : (data.detail ? msg : `შეცდომა (${res.status})`));
+      err.status = res.status;
+      throw err;
     }
     return data;
   }
@@ -352,6 +406,8 @@
 
   function showSetup() {
     stopSpeaking();
+    leaveRoom();
+    $("liveBar").classList.add("hidden");
     sessionId = null;
     messagesEl.innerHTML = "";
     messagesEl.appendChild(welcomeEl);
@@ -361,14 +417,13 @@
     setBusy(false);
   }
 
-  async function startInterview() {
-    if (busy) return;
+  async function readSetup() {
     const vacancy = $("vacancy").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
     if (vacancy.length < 30) {
       showHint("ჩასვით ვაკანსიის ტექსტი ან დააჭირეთ „მაგალითის ჩასმა“.");
       $("vacancy").focus();
-      return;
+      return null;
     }
     let cv = null;
     if (cvFile) {
@@ -376,9 +431,17 @@
         cv = { name: cvFile.name, data: await toBase64(cvFile) };
       } catch {
         showHint("CV ფაილი ვერ წავიკითხე.");
-        return;
+        return null;
       }
     }
+    return { vacancy, mode, cv };
+  }
+
+  async function startInterview() {
+    if (busy) return;
+    const setup = await readSetup();
+    if (!setup) return;
+    const { vacancy, mode, cv } = setup;
     stopSpeaking();
     messagesEl.innerHTML = "";
     $("restartBar").classList.add("hidden");
@@ -417,15 +480,18 @@
       hideTyping();
       if (data.is_finished) {
         addEvaluation(data.reply);
+        e2eStart = null;
         speakFinal(data.reply);
         sessionId = null;
         $("inputBar").classList.add("hidden");
         $("restartBar").classList.remove("hidden");
       } else {
         addMessage(data.reply, "ai");
+        reportE2E("e2e_text");
         speak(data.reply);
       }
     } catch (err) {
+      e2eStart = null;
       hideTyping();
       addMessage(err.message, "error");
       input.value = text; // keep the answer so it can be resent
@@ -442,6 +508,30 @@
   }
 
   // ---------- HR: candidate search (vector DB + RAG) ----------
+  function getAdminPassword() {
+    const saved = sessionStorage.getItem("adminPw");
+    if (saved) return Promise.resolve(saved);
+    const dialog = $("adminDialog");
+    $("adminPassword").value = "";
+    return new Promise((resolve) => {
+      dialog.onclose = () => {
+        const pw = $("adminPassword").value.trim();
+        if (dialog.returnValue === "ok" && pw) {
+          sessionStorage.setItem("adminPw", pw);
+          resolve(pw);
+        } else {
+          resolve(null);
+        }
+      };
+      dialog.showModal();
+      $("adminPassword").focus();
+    });
+  }
+
+  function adminHeaders(pw) {
+    return { "X-Admin-Password": encodeURIComponent(pw) };
+  }
+
   async function searchCandidates() {
     if (busy) return;
     const vacancy = $("vacancy").value.trim();
@@ -450,6 +540,8 @@
       $("vacancy").focus();
       return;
     }
+    const pw = await getAdminPassword();
+    if (!pw) return;
     stopSpeaking();
     messagesEl.innerHTML = "";
     $("position").textContent = "კანდიდატების ძებნა · " + positionTitle(vacancy);
@@ -457,7 +549,7 @@
     $("status").textContent = "ეძებს...";
     showTyping();
     try {
-      const data = await api("/candidates/search", { vacancy, top_k: 5 });
+      const data = await api("/candidates/search", { vacancy, top_k: 5 }, adminHeaders(pw));
       hideTyping();
       const div = document.createElement("div");
       div.className = "evaluation";
@@ -474,6 +566,7 @@
       messagesEl.appendChild(div);
       scrollDown();
     } catch (err) {
+      if (err.status === 401) sessionStorage.removeItem("adminPw");
       hideTyping();
       addMessage(err.message, "error");
     } finally {
@@ -482,6 +575,163 @@
     }
   }
 
+  const LIVEKIT_JS = "https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.js";
+  const END_MARK = /\[\[[A-Z_]*\]?\]?/g;
+  let room = null;
+  let liveDone = false;
+  const liveBubbles = new Map();
+
+  function loadLiveKit() {
+    if (window.LivekitClient) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = LIVEKIT_JS;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("LiveKit ბიბლიოთეკა ვერ ჩაიტვირთა. შეამოწმეთ ინტერნეტი."));
+      document.head.appendChild(script);
+    });
+  }
+
+  function setLiveText(text, aiSpeaking) {
+    $("liveText").textContent = text;
+    $("liveState").classList.toggle("ai", !!aiSpeaking);
+  }
+
+  function liveBubble(key, who) {
+    let div = liveBubbles.get(key);
+    if (!div) {
+      div = document.createElement("div");
+      div.className = `msg ${who}`;
+      messagesEl.appendChild(div);
+      liveBubbles.set(key, div);
+    }
+    return div;
+  }
+
+  async function readText(reader) {
+    let text = "";
+    for await (const chunk of reader) text += chunk;
+    return text;
+  }
+
+  function leaveRoom() {
+    if (!room) return;
+    const r = room;
+    room = null;
+    r.disconnect().catch(() => {});
+    document.querySelectorAll("audio[data-lk]").forEach((el) => el.remove());
+  }
+
+  function endLive(message) {
+    leaveRoom();
+    $("liveBar").classList.add("hidden");
+    if (message) addMessage(message, "error");
+    $("restartBar").classList.remove("hidden");
+    sessionId = null;
+    setBusy(false);
+  }
+
+  async function startLive() {
+    if (busy) return;
+    const setup = await readSetup();
+    if (!setup) return;
+    stopSpeaking();
+    messagesEl.innerHTML = "";
+    liveBubbles.clear();
+    liveDone = false;
+    $("restartBar").classList.add("hidden");
+    $("position").textContent = "📞 " + (setup.mode === "intro" ? "გაცნობითი · " : "ტექნიკური · ") + positionTitle(setup.vacancy);
+    setBusy(true);
+    $("status").textContent = setup.cv ? "CV-ს კითხულობს..." : "უკავშირდება...";
+    showTyping();
+    try {
+      await loadLiveKit();
+      const data = await api("/live/start", setup);
+      sessionId = data.session_id;
+      const LK = window.LivekitClient;
+      room = new LK.Room({ adaptiveStream: true, dynacast: true });
+
+      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind !== "audio") return;
+        const el = track.attach();
+        el.dataset.lk = "1";
+        document.body.appendChild(el);
+      });
+      room.on(LK.RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((el) => el.remove()));
+      room.on(LK.RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        if (liveDone) return;
+        const me = room?.localParticipant.identity;
+        if (speakers.some((p) => p.identity !== me)) setLiveText("AI საუბრობს... (შეგიძლიათ შეაწყვეტინოთ)", true);
+        else if (speakers.some((p) => p.identity === me)) setLiveText("გისმენთ... 🎙️");
+        else setLiveText("ზარი მიმდინარეობს — ილაპარაკეთ ჩვეულებრივ");
+      });
+      room.on(LK.RoomEvent.ParticipantConnected, () => {
+        hideTyping();
+        setLiveText("AI შემოუერთდა ზარს");
+      });
+      room.on(LK.RoomEvent.Disconnected, () => {
+        if (room) endLive(liveDone ? null : "ზარი დასრულდა.");
+      });
+
+      room.registerTextStreamHandler("lk.transcription", async (reader, participant) => {
+        const who = participant.identity === room?.localParticipant.identity ? "user" : "ai";
+        const key = reader.info.attributes?.["lk.segment_id"] || reader.info.id;
+        let text = "";
+        for await (const chunk of reader) {
+          text += chunk;
+          const clean = text.replace(END_MARK, "").trim();
+          if (!clean) continue;
+          hideTyping();
+          const div = liveBubble(key, who);
+          div.textContent = who === "user" ? "🎤 " + clean : clean;
+          scrollDown();
+        }
+      });
+      room.registerTextStreamHandler("interview.status", async (reader) => {
+        liveDone = true;
+        setLiveText(await readText(reader));
+        showTyping();
+      });
+      room.registerTextStreamHandler("interview.evaluation", async (reader) => {
+        const text = await readText(reader);
+        liveDone = true;
+        hideTyping();
+        addEvaluation(text);
+        endLive(null);
+      });
+      room.registerTextStreamHandler("interview.warning", async (reader) => {
+        hideTyping();
+        addMessage(await readText(reader), "error");
+      });
+      room.registerTextStreamHandler("interview.error", async (reader) => {
+        liveDone = true;
+        hideTyping();
+        endLive(await readText(reader));
+      });
+
+      await room.connect(data.url, data.token);
+      await room.localParticipant.setMicrophoneEnabled(true);
+      await room.startAudio().catch(() => {});
+      $("liveBar").classList.remove("hidden");
+      setLiveText("AI-ს ველოდებით... (აგენტი: python agent.py dev)");
+      busy = false;
+      $("status").textContent = "📞 ცოცხალი ზარი";
+    } catch (err) {
+      hideTyping();
+      const msg = err.name === "NotAllowedError" ? "მიკროფონზე წვდომა არ არის. დაუშვით ბრაუზერში." : err.message;
+      endLive(msg);
+    }
+  }
+
+  fetch("/live/status").then((r) => r.json()).then((d) => {
+    if (d.enabled) $("liveBtn").classList.remove("hidden");
+  }).catch(() => {});
+
+  $("liveBtn").addEventListener("click", startLive);
+  $("hangupBtn").addEventListener("click", () => {
+    if (liveDone) return;
+    endLive("ზარი შეწყვიტეთ. შეფასება მხოლოდ სრული გასაუბრების შემდეგ მზადდება.");
+  });
   $("searchBtn").addEventListener("click", searchCandidates);
   $("startBtn").addEventListener("click", startInterview);
   $("restartBtn").addEventListener("click", showSetup);
@@ -574,7 +824,7 @@
   }
 
   async function speak(text) {
-    if (!voiceOn || !sessionId) return;
+    if (!voiceOn || !sessionId) { e2eStart = null; return; }
     stopSpeaking();
     const sid = sessionId;
     const token = ++speakToken;
@@ -592,7 +842,9 @@
       speaking = true;
       setBusy(busy);
       await audio.play();
+      reportE2E("e2e");
     } catch (err) {
+      e2eStart = null;
       console.warn("TTS failed:", err);
       speaking = false;
       setBusy(busy);
@@ -648,6 +900,7 @@
 
   async function stopRecording() {
     if (!recorder) return;
+    e2eStart = performance.now();
     const r = recorder;
     recorder = null;
     clearTimeout(r.timer);
@@ -662,6 +915,7 @@
     input.disabled = false;
 
     if (Date.now() - r.started < 700) {
+      e2eStart = null;
       setBusy(false);
       showHint("ჩანაწერი ძალიან მოკლეა — დააჭირეთ, ისაუბრეთ და შემდეგ ისევ დააჭირეთ.");
       return;
@@ -675,6 +929,7 @@
       const data = await api("/transcribe", { session_id: sessionId, audio: await toBase64(wav), mime_type: "audio/wav" });
       text = data.text.trim();
     } catch (err) {
+      e2eStart = null;
       hideTyping();
       setBusy(false);
       addMessage(err.message, "error");
@@ -683,6 +938,7 @@
     hideTyping();
     setBusy(false);
     if (!text) {
+      e2eStart = null;
       showHint("ხმა ვერ გავიგე — სცადეთ ხელახლა, ცოტა უფრო ხმამაღლა.");
       return;
     }

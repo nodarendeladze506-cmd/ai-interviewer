@@ -1,4 +1,6 @@
-"""Vector store (Chroma): save finished interviews and find candidates that match a vacancy."""
+"""Vector store: save finished interviews and find candidates that match a vacancy.
+
+PostgreSQL + pgvector when DATABASE_URL is set, otherwise a local Chroma folder."""
 
 import json
 import re
@@ -6,22 +8,32 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-import chromadb
 from fastapi import HTTPException
 
 from app.config import API_KEY, BASE_DIR, MODELS, TIMEOUT_SECONDS
+from app.db import EMBED_DIM, connect, db_enabled, to_vector
 from app.gemini import generate, parts_text
 
 EMBED_MODEL = "gemini-embedding-001"
 EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBED_MODEL}:embedContent"
-EMBED_DIM = 768            
 MAX_EMBED_CHARS = 3500     
 MAX_CV_IN_DOC = 1500       
-_client = chromadb.PersistentClient(path=str(BASE_DIR / "chroma_db"))
-_collection = _client.get_or_create_collection(
-    name="interviews",
-    metadata={"hnsw:space": "cosine"},    
-)
+_collection = None
+
+
+def _chroma():
+    """Local Chroma collection (only used without DATABASE_URL)."""
+    global _collection
+    if _collection is None:
+        import chromadb
+
+        client = chromadb.PersistentClient(path=str(BASE_DIR / "chroma_db"))
+        _collection = client.get_or_create_collection(name="interviews", metadata={"hnsw:space": "cosine"})
+    return _collection
+
+
+def storage_name() -> str:
+    return "PostgreSQL + pgvector" if db_enabled() else "Chroma (ლოკალური)"
 
 MATCH_INSTRUCTION = """შენ ხარ HR ასისტენტი. ქვემოთ არის ვაკანსია და მონაცემთა ბაზიდან ნაპოვნი კანდიდატები
 (მათი CV-ს ნაწყვეტი, გასაუბრებაზე პასუხები და AI-ს შეფასება).
@@ -90,28 +102,70 @@ def save_interview(session_id: str, session: dict, evaluation: str) -> None:
         "has_cv": bool(cv_text),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    _collection.upsert(
-        ids=[session_id],
-        documents=[document],
-        embeddings=[embed(document, "RETRIEVAL_DOCUMENT")],
-        metadatas=[metadata],
-    )
-    print(f"[Chroma] შენახულია: {session_id} (სულ {_collection.count()})")
+    embedding = embed(document, "RETRIEVAL_DOCUMENT")
+    if db_enabled():
+        from psycopg.types.json import Jsonb
+
+        transcript = [{"role": m["role"], "text": m["parts"][0]["text"]} for m in session["history"]]
+        with connect() as conn:
+            conn.execute(
+                """INSERT INTO interviews
+                   (id, label, vacancy, mode, score, has_cv, cv_text, transcript, evaluation, document, embedding)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
+                   ON CONFLICT (id) DO UPDATE SET
+                     evaluation = EXCLUDED.evaluation, score = EXCLUDED.score, transcript = EXCLUDED.transcript,
+                     document = EXCLUDED.document, embedding = EXCLUDED.embedding""",
+                (session_id, metadata["label"], session.get("vacancy", ""), metadata["mode"], metadata["score"],
+                 metadata["has_cv"], cv_text, Jsonb(transcript), evaluation, document, to_vector(embedding)),
+            )
+            total = conn.execute("SELECT count(*) FROM interviews").fetchone()[0]
+        print(f"[PostgreSQL] შენახულია: {session_id} (სულ {total})")
+        return
+    collection = _chroma()
+    collection.upsert(ids=[session_id], documents=[document], embeddings=[embedding], metadatas=[metadata])
+    print(f"[Chroma] შენახულია: {session_id} (სულ {collection.count()})")
+
+
+META_COLUMNS = "id::text, label, mode, score, has_cv, created_at, vacancy"
+
+
+def _row_meta(row) -> dict:
+    cid, label, mode, score, has_cv, created_at, vacancy = row[:7]
+    first = next((l.strip() for l in vacancy.splitlines() if len(l.strip()) > 2), "")[:80]
+    return {"id": cid, "label": label, "vacancy": first, "mode": mode, "score": score, "has_cv": has_cv,
+            "created_at": created_at.astimezone(timezone.utc).isoformat(timespec="seconds")}
 
 
 def list_candidates() -> list[dict]:
     """All saved interviews (newest first), without the long text."""
-    data = _collection.get(include=["metadatas"])
+    if db_enabled():
+        with connect() as conn:
+            rows = conn.execute(f"SELECT {META_COLUMNS} FROM interviews ORDER BY created_at DESC").fetchall()
+        return [_row_meta(r) for r in rows]
+    data = _chroma().get(include=["metadatas"])
     items = [{"id": i, **m} for i, m in zip(data["ids"], data["metadatas"])]
     return sorted(items, key=lambda x: x.get("created_at", ""), reverse=True)
 
 
 def search_candidates(vacancy: str, top_k: int = 5, mode: str | None = None) -> list[dict]:
-    """Find the saved candidates most similar to the vacancy text."""
-    total = _collection.count()
+    """Find the saved candidates most similar to the vacancy text (cosine similarity)."""
+    if db_enabled():
+        query = to_vector(embed(vacancy, "RETRIEVAL_QUERY"))
+        with connect() as conn:
+            rows = conn.execute(
+                f"""SELECT {META_COLUMNS}, document, 1 - (embedding <=> %s::vector) AS similarity
+                    FROM interviews
+                    WHERE %s::text IS NULL OR mode = %s
+                    ORDER BY embedding <=> %s::vector
+                    LIMIT %s""",
+                (query, mode, mode, query, top_k),
+            ).fetchall()
+        return [{**_row_meta(r), "document": r[7], "similarity": round(float(r[8]), 3)} for r in rows]
+    collection = _chroma()
+    total = collection.count()
     if total == 0:
         return []
-    result = _collection.query(
+    result = collection.query(
         query_embeddings=[embed(vacancy, "RETRIEVAL_QUERY")],
         n_results=min(top_k, total),
         where={"mode": mode} if mode else None,

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ka">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>მეტრიკები — AI გამსაუბრებელი</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Georgian:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f4f5f9; --card: #fff; --text: #1d2130; --muted: #6b7080;
+    --accent: #4f46e5; --accent-dark: #4338ca; --border: #e4e6ee;
+    --good: #15803d; --warn: #b45309; --bad: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Noto Sans Georgian", system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 24px 16px; }
+  main { max-width: 960px; margin: 0 auto; display: grid; gap: 18px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 22px; }
+  header a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  .spacer { flex: 1; }
+  .card { background: var(--card); border-radius: 16px; padding: 20px 22px; box-shadow: 0 6px 24px rgba(20, 24, 60, .06); }
+  .card h2 { margin: 0 0 4px; font-size: 17px; }
+  .card > p { margin: 0 0 14px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td small { color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+  .big { font-size: 34px; font-weight: 700; }
+  .stats { display: flex; gap: 28px; flex-wrap: wrap; align-items: baseline; margin-bottom: 10px; }
+  .stats span { color: var(--muted); font-size: 14px; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  button {
+    font: inherit; font-weight: 600; font-size: 14px; border: 0; border-radius: 10px; padding: 9px 16px;
+    background: var(--accent); color: #fff; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent-dark); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.light { background: #f1f2f7; color: var(--text); }
+  button.light:hover:not(:disabled) { background: var(--border); }
+  button.rec { background: var(--bad); }
+  .sentence { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .sentence .n { color: var(--muted); font-size: 13px; padding-top: 8px; }
+  .sentence .ref { font-size: 15px; padding-top: 6px; }
+  .sentence .hyp { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  textarea { width: 100%; font: inherit; font-size: 15px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+  .hint { font-size: 13px; color: var(--muted); min-height: 18px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details ul { margin: 10px 0 0; padding-left: 20px; line-height: 1.7; font-size: 14px; color: var(--muted); }
+
+  dialog.admin-dialog { border: 0; border-radius: 16px; padding: 22px; width: min(360px, 90vw); box-shadow: 0 20px 60px rgba(20, 24, 60, .25); font-family: inherit; }
+  dialog.admin-dialog::backdrop { background: rgba(20, 24, 60, .35); }
+  dialog.admin-dialog h3 { margin: 0 0 6px; font-size: 17px; }
+  dialog.admin-dialog p { margin: 0 0 14px; color: #6b7080; font-size: 14px; }
+  dialog.admin-dialog input { width: 100%; font: inherit; font-size: 15px; border: 1px solid #e4e6ee; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  dialog.admin-dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog.admin-dialog .cancel { background: #f1f2f7; color: #1d2130; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>📊 მეტრიკები</h1>
+    <span class="spacer"></span>
+    <span class="hint" id="updated"></span>
+    <button class="light" id="refreshBtn">განახლება</button>
+    <a href="/">← გასაუბრებაზე დაბრუნება</a>
+  </header>
+
+  <section class="card">
+    <h2>⏱️ სიჩქარე (Latency)</h2>
+    <p>დრო წამებში. P50 ჩვეულებრივი შემთხვევაა, P95 და P99 ყველაზე ნელი შემთხვევები. მონაცემები გროვდება ჩვეულებრივი გასაუბრებისას (E2E მხოლოდ ხმოვან პასუხებზე).</p>
+    <div id="latency"></div>
+  </section>
+
+  <section class="card">
+    <h2>🎯 ამოცნობის ხარისხი (WER)</h2>
+    <p>Word Error Rate: ნათქვამი სიტყვებიდან რამდენი პროცენტი ამოიცნო არასწორად. რაც ნაკლებია, მით უკეთესი.</p>
+    <div id="wer"></div>
+  </section>
+
+  <section class="card">
+    <h2>🎤 WER-ის ტესტი</h2>
+    <p>თითოეულ წინადადებაზე დააჭირეთ 🎤-ს, წაიკითხეთ ხმამაღლა და დააჭირეთ ⏹-ს. სისტემა ამოცნობილ ტექსტს ზუსტ ტექსტს შეადარებს. 🔒 საჭიროა ადმინის პაროლი.</p>
+    <div id="sentences"></div>
+    <div class="sentence">
+      <span class="n">+</span>
+      <div><textarea id="custom" rows="2" placeholder="ან ჩაწერეთ საკუთარი წინადადება..."></textarea></div>
+      <button data-custom="1">🎤</button>
+    </div>
+    <p class="hint" id="testHint"></p>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>ℹ️ რას ნიშნავს თითოეული მეტრიკა</summary>
+      <ul>
+        <li><b>ASR Latency</b> — ხმის ტექსტად გადაქცევის დრო (Gemini STT).</li>
+        <li><b>TTFT / LLM</b> — დრო AI-ს პასუხამდე. streaming-მდე ეს სრული პასუხის დროა.</li>
+        <li><b>TTS Latency</b> — ტექსტის ხმად გადაქცევის დრო (Gemini TTS).</li>
+        <li><b>E2E — ⏹ → AI-ს ტექსტი</b> — ⏹-ზე დაჭერიდან AI-ს პასუხის ეკრანზე გამოჩენამდე.</li>
+        <li><b>E2E Latency</b> — ⏹-ზე დაჭერიდან AI-ს ხმის დაწყებამდე. მთლიანი ლოდინი, რასაც კანდიდატი გრძნობს.</li>
+        <li><b>P50 / P95 / P99</b> — 100 გაზომვიდან 50, 95 ან 99 ამ დროზე სწრაფია.</li>
+        <li><b>WER</b> — (შეცვლილი + გამოტოვებული + ზედმეტი სიტყვები) ÷ ნათქვამი სიტყვები.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<dialog class="admin-dialog" id="adminDialog">
+  <form method="dialog">
+    <h3>🔒 HR-ის შესვლა</h3>
+    <p>ეს ფუნქცია მხოლოდ HR-ისთვისაა. შეიყვანეთ ადმინის პაროლი.</p>
+    <input type="password" id="adminPassword" autocomplete="current-password" placeholder="პაროლი">
+    <div class="row">
+      <button value="cancel" class="cancel" formnovalidate>გაუქმება</button>
+      <button value="ok" id="adminOk">შესვლა</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const SENTENCES = [
+    "გამარჯობა, მე მქვია ნოდარი და ვარ ბექენდ დეველოპერი.",
+    "list ცვალებადია, ხოლო tuple უცვლელია.",
+    "მონაცემთა ბაზაში ინდექსი ძებნას მნიშვნელოვნად აჩქარებს.",
+    "FastAPI-ში ვალიდაციას Pydantic-ის მოდელები აკეთებს.",
+    "ავტორიზაციისთვის ვიყენებდი JWT ტოკენებს.",
+    "ბოლო პროექტში გუნდთან ერთად ვმუშაობდი და კოდს ერთმანეთს ვამოწმებდით.",
+    "ამ პოზიციით იმიტომ დავინტერესდი, რომ მინდა ხელოვნურ ინტელექტთან ვიმუშაო.",
+    "როცა შეცდომას ვუშვებ, ვაღიარებ და ვცდილობ, სწრაფად გამოვასწორო.",
+    "თბილისში ვცხოვრობ და ვსწავლობ სახელმწიფო უნივერსიტეტში.",
+    "მომავალში საკუთარ თავს გამოცდილ დეველოპერად ვხედავ.",
+  ];
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  const sec = (ms) => (ms / 1000).toFixed(2);
+  const latencyClass = (ms) => (ms <= 1500 ? "good" : ms <= 4000 ? "warn" : "bad");
+  const werClass = (w) => (w <= 10 ? "good" : w <= 25 ? "warn" : "bad");
+
+  async function load() {
+    try {
+      const res = await fetch("/metrics");
+      const data = await res.json();
+      renderLatency(data.stages);
+      renderWer(data.wer);
+      $("updated").textContent = "განახლდა " + new Date().toLocaleTimeString("ka-GE");
+    } catch {
+      $("updated").textContent = "ჩატვირთვა ვერ მოხერხდა";
+    }
+  }
+
+  function renderLatency(stages) {
+    if (!stages.length) {
+      $("latency").innerHTML = '<div class="empty">ჯერ გაზომვები არ არის. ჩაატარეთ გასაუბრება (სასურველია ხმით) და დაბრუნდით.</div>';
+      return;
+    }
+    const rows = stages.map((s) => `
+      <tr>
+        <td>${escapeHtml(s.name)}${s.model ? `<br><small>${escapeHtml(s.model)}</small>` : ""}</td>
+        <td class="num">${s.count}</td>
+        <td class="num ${latencyClass(s.p50)}"><b>${sec(s.p50)}</b></td>
+        <td class="num ${latencyClass(s.p95)}">${sec(s.p95)}</td>
+        <td class="num ${latencyClass(s.p99)}">${sec(s.p99)}</td>
+        <td class="num">${sec(s.avg)}</td>
+      </tr>`).join("");
+    $("latency").innerHTML = `
+      <table>
+        <thead><tr><th>მეტრიკა</th><th class="num">რაოდ.</th><th class="num">P50</th><th class="num">P95</th><th class="num">P99</th><th class="num">საშუალო</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  }
+
+  function renderWer(w) {
+    if (!w.samples) {
+      $("wer").innerHTML = '<div class="empty">ჯერ ტესტი არ ჩატარებულა. გამოიყენეთ ქვემოთ „WER-ის ტესტი“.</div>';
+      return;
+    }
+    const rows = w.recent.map((r) => `
+      <tr>
+        <td>${escapeHtml(r.reference)}<br><small>ამოცნობილი: ${escapeHtml(r.hypothesis)}</small></td>
+        <td class="num ${werClass(r.wer)}"><b>${r.wer}%</b><br><small>${r.errors}/${r.words}</small></td>
+      </tr>`).join("");
+    $("wer").innerHTML = `
+      <div class="stats">
+        <div class="big ${werClass(w.wer)}">${w.wer}%</div>
+        <span>${w.samples} წინადადება · ${w.words} სიტყვა · ${w.errors} შეცდომა</span>
+      </div>
+      <table>
+        <thead><tr><th>ბოლო ტესტები</th><th class="num">WER</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  }
+
+  function renderSentences() {
+    $("sentences").innerHTML = SENTENCES.map((t, i) => `
+      <div class="sentence">
+        <span class="n">${i + 1}.</span>
+        <div><div class="ref">${escapeHtml(t)}</div><div class="hyp" id="hyp${i}"></div></div>
+        <button data-i="${i}">🎤</button>
+      </div>`).join("");
+  }
+
+  function getAdminPassword() {
+    const saved = sessionStorage.getItem("adminPw");
+    if (saved) return Promise.resolve(saved);
+    const dialog = $("adminDialog");
+    $("adminPassword").value = "";
+    return new Promise((resolve) => {
+      dialog.onclose = () => {
+        const pw = $("adminPassword").value.trim();
+        if (dialog.returnValue === "ok" && pw) {
+          sessionStorage.setItem("adminPw", pw);
+          resolve(pw);
+        } else {
+          resolve(null);
+        }
+      };
+      dialog.showModal();
+      $("adminPassword").focus();
+    });
+  }
+
+  function adminHeaders(pw) {
+    return { "X-Admin-Password": encodeURIComponent(pw) };
+  }
+
+  const TARGET_RATE = 16000;
+  let recorder = null;
+
+  async function toggle(btn) {
+    if (recorder) {
+      if (recorder.btn === btn) await stop();
+      return;
+    }
+    const reference = btn.dataset.custom ? $("custom").value.trim() : SENTENCES[+btn.dataset.i];
+    if (!reference) {
+      $("testHint").textContent = "ჯერ ჩაწერეთ წინადადება.";
+      return;
+    }
+    const pw = await getAdminPassword();
+    if (!pw) return;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    } catch {
+      $("testHint").textContent = "მიკროფონზე წვდომა არ არის — დაუშვით ბრაუზერის პარამეტრებში.";
+      return;
+    }
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    const chunks = [];
+    processor.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    source.connect(processor);
+    processor.connect(mute);
+    mute.connect(ctx.destination);
+    recorder = { btn, reference, pw, stream, ctx, source, processor, chunks, started: Date.now() };
+    setButtons(true);
+    btn.textContent = "⏹";
+    btn.classList.add("rec");
+    $("testHint").textContent = "ისმენს... წაიკითხეთ წინადადება და დააჭირეთ ⏹.";
+  }
+
+  async function stop() {
+    const r = recorder;
+    recorder = null;
+    r.processor.disconnect();
+    r.source.disconnect();
+    r.stream.getTracks().forEach((t) => t.stop());
+    const rate = r.ctx.sampleRate;
+    r.ctx.close();
+    r.btn.classList.remove("rec");
+    r.btn.textContent = "⏳";
+    const target = r.btn.dataset.i !== undefined ? $("hyp" + r.btn.dataset.i) : $("testHint");
+    if (Date.now() - r.started < 700) {
+      r.btn.textContent = "🎤";
+      setButtons(false);
+      $("testHint").textContent = "ჩანაწერი ძალიან მოკლეა.";
+      return;
+    }
+    $("testHint").textContent = "ამოიცნობს...";
+    try {
+      const wav = encodeWav(downsample(mergeChunks(r.chunks), rate, TARGET_RATE), TARGET_RATE);
+      const res = await fetch("/metrics/wer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...adminHeaders(r.pw) },
+        body: JSON.stringify({ reference: r.reference, audio: await toBase64(wav), mime_type: "audio/wav" }),
+      });
+      const data = await res.json();
+      if (res.status === 401) sessionStorage.removeItem("adminPw");
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `შეცდომა (${res.status})`);
+      target.innerHTML = `ამოცნობილი: ${escapeHtml(data.hypothesis || "—")} · <b class="${werClass(data.wer)}">WER ${data.wer}%</b>`;
+      $("testHint").textContent = "";
+      load();
+    } catch (err) {
+      $("testHint").textContent = err.message;
+    } finally {
+      r.btn.textContent = "🎤";
+      setButtons(false);
+    }
+  }
+
+  function setButtons(recording) {
+    document.querySelectorAll("button[data-i], button[data-custom]").forEach((b) => {
+      b.disabled = recording && (!recorder || b !== recorder.btn);
+    });
+  }
+
+  function mergeChunks(chunks) {
+    const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+    let offset = 0;
+    for (const c of chunks) { out.set(c, offset); offset += c.length; }
+    return out;
+  }
+
+  function downsample(data, from, to) {
+    if (from <= to) return data;
+    const ratio = from / to;
+    const out = new Float32Array(Math.floor(data.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const start = Math.floor(i * ratio), end = Math.min(Math.floor((i + 1) * ratio), data.length);
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += data[j];
+      out[i] = sum / Math.max(1, end - start);
+    }
+    return out;
+  }
+
+  function encodeWav(samples, rate) {
+    const buf = new ArrayBuffer(44 + samples.length * 2);
+    const v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); str(8, "WAVE");
+    str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) {
+      const x = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  function toBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  renderSentences();
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-i], button[data-custom]");
+    if (btn) toggle(btn);
+  });
+  $("refreshBtn").addEventListener("click", load);
+  load();
+  setInterval(() => { if (!recorder) load(); }, 15000);
+</script>
+</body>
+</html>

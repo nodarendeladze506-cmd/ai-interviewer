@@ -11,6 +11,7 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from app.config import API_KEY, API_URL, MODELS, TIMEOUT_SECONDS
+from app.metrics import record
 
 MAX_TOTAL_SECONDS = 90          
 RETRY_STATUS = {500, 503, 504} 
@@ -63,7 +64,9 @@ def generate(models: list[str], body: dict, extract: Callable[[list[dict]], Any]
                 parts = _parts(data)
                 result = extract(parts) if parts else None
                 if result is not None:
-                    print(f"[Gemini {label}] OK: {model}")
+                    elapsed_ms = (time.monotonic() - started) * 1000
+                    print(f"[Gemini {label}] OK: {model} ({elapsed_ms:.0f} ms)")
+                    record(label, elapsed_ms, model)
                     return result
                 last_error = f"{model}: {_why_empty(data)}"
                 kinds.add("other")

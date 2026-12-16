@@ -16,6 +16,10 @@ STT_INSTRUCTION = f"""შენ ხარ მეტყველების ა�
 თუ აუდიოში მეტყველება არ ისმის, დაწერე მხოლოდ: {SILENCE}"""
 
 
+PROMPT_ECHOES = ("ჩაწერე ეს აუდიო", "მეტყველების ამომცნობი")
+"""Gemini sometimes repeats our own instruction when the audio is silence or noise: treat that as silence."""
+
+
 def transcribe(audio_b64: str, mime_type: str) -> str:
     """Return the text spoken in the audio ("" if nothing was said)."""
     body = {
@@ -30,7 +34,9 @@ def transcribe(audio_b64: str, mime_type: str) -> str:
         "generationConfig": {"temperature": 0},
     }
     text = generate(MODELS, body, parts_text, "STT")
-    return "" if SILENCE in text else text
+    if SILENCE in text or any(echo in text for echo in PROMPT_ECHOES):
+        return ""
+    return text
 
 
 def _audio_part(parts: list[dict]) -> tuple[bytes, int] | None:

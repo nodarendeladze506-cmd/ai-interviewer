@@ -46,6 +46,25 @@ class SpeakRequest(BaseModel):
     text: str = Field(max_length=3000)
 
 
+class E2ERequest(BaseModel):
+    stage: Literal["e2e", "e2e_text"] = "e2e"
+    ms: float = Field(ge=0, le=300000)
+
+
+class WerRequest(BaseModel):
+    reference: str = Field(min_length=1, max_length=500)
+    audio: str
+    mime_type: str = "audio/wav"
+
+
+class WerResponse(BaseModel):
+    reference: str
+    hypothesis: str
+    errors: int
+    words: int
+    wer: float
+
+
 class SearchRequest(BaseModel):
     vacancy: str = Field(min_length=30, max_length=10000)
     top_k: int = Field(default=5, ge=1, le=10)
@@ -65,3 +84,41 @@ class CandidateHit(BaseModel):
 class SearchResponse(BaseModel):
     results: list[CandidateHit]
     summary: str
+
+
+class LiveStartResponse(BaseModel):
+    session_id: str
+    url: str
+    token: str
+
+
+class LiveTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=5000)
+
+
+class LiveFinishRequest(BaseModel):
+    session_id: str
+    transcript: list[LiveTurn] = Field(max_length=200)
+
+
+class LiveReplyRequest(BaseModel):
+    session_id: str
+    messages: list[LiveTurn] = Field(max_length=400)
+
+
+class LiveReplyResponse(BaseModel):
+    text: str
+
+
+class LiveFinishResponse(BaseModel):
+    evaluation: str
+
+
+class LiveMetric(BaseModel):
+    stage: Literal["lk_eou", "lk_asr", "lk_ttft", "lk_tts", "lk_e2e"]
+    ms: float = Field(ge=0, le=300000)
+
+
+class LiveMetricsRequest(BaseModel):
+    items: list[LiveMetric] = Field(max_length=50)

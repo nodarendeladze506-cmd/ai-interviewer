@@ -67,6 +67,101 @@ uvicorn main:app --reload
 
 მიკროფონი მუშაობს მხოლოდ HTTPS-ზე ან `localhost`-ზე. TTS მოდელები და ხმა იცვლება `app/config.py`-ში (`TTS_MODELS`, `TTS_VOICE`).
 
+## 🔒 HR-ის დაცვა
+
+კანდიდატების სია, ძებნა (`/candidates`, `/candidates/search`) და WER ტესტი (`/metrics/wer`) დაცულია პაროლით.
+`.env`-ში (და Render-ის Environment-ში) დაამატეთ:
+
+```
+ADMIN_PASSWORD=თქვენი_პაროლი
+```
+
+ბრაუზერი პაროლს ერთხელ კითხულობს და ჩანართის დახურვამდე იმახსოვრებს. სერვერი ამოწმებს header-ს
+`X-Admin-Password` (FastAPI `Depends`, `secrets.compare_digest`); არასწორზე აბრუნებს `401`-ს.
+კანდიდატისთვის გასაუბრება პაროლის გარეშე მუშაობს.
+
+## 📞 ცოცხალი ზარი (LiveKit)
+
+ღილაკების გარეშე, ტელეფონივით საუბარი: AI თავად ხვდება, როცა დაასრულეთ ლაპარაკი, და შეგიძლიათ შეაწყვეტინოთ.
+
+```
+ბრაუზერი (livekit-client) ⇄ LiveKit Cloud ⇄ agent.py
+                                              VAD (Silero) → STT (/transcribe) → Gemini LLM → TTS (/speak)
+FastAPI: /live/start (ოთახი + ტოკენი), /live/agent/... (ინსტრუქცია, შეფასება, მეტრიკები)
+```
+
+**1.** https://cloud.livekit.io → ახალი პროექტი → Settings → API Keys. `.env`-ში ჩაწერეთ:
+
+```
+LIVEKIT_URL=wss://თქვენი-პროექტი.livekit.cloud
+LIVEKIT_API_KEY=...
+LIVEKIT_API_SECRET=...
+```
+
+**2.** აგენტს სჭირდება Python 3.12–3.14 (3.15-ისთვის `onnxruntime` ჯერ არ არსებობს). ცალკე გარემო:
+
+```bash
+py -3.12 -m venv .venv-agent
+.venv-agent\Scripts\activate
+pip install -r requirements-agent.txt
+```
+
+**3.** ორი ტერმინალი: პირველში `uvicorn main:app --reload`, მეორეში (`.venv-agent`) `python agent.py dev`.
+ბრაუზერში გამოჩნდება მწვანე ღილაკი „📞 ცოცხალი ზარი (LiveKit)“.
+
+| API | აღწერა |
+|---|---|
+| `GET /live/status` | LiveKit დაყენებულია თუ არა |
+| `POST /live/start` | სესია + LiveKit ტოკენი (ოთახის სახელი = session_id) |
+| `GET /live/agent/session/{id}` | აგენტისთვის: ინსტრუქცია (`X-Agent-Secret`) |
+| `POST /live/agent/reply` | აგენტისთვის: AI-ს შემდეგი პასუხი |
+| `POST /live/agent/finish` | აგენტისთვის: ჩანაწერი → შეფასება → Chroma |
+| `POST /live/agent/metrics` | აგენტისთვის: LiveKit-ის მეტრიკები |
+
+LLM ნაგულისხმევად მიდის `POST /live/agent/reply`-ით (იგივე Gemini გამოძახება, რაც ჩატში).
+`.env`-ში `LIVE_LLM=google` ჩართავს LiveKit-ის Google პლაგინს (streaming, ნაკლები TTFT).
+
+`/live/agent/...` მისამართებს იცავს `LIVEKIT_API_SECRET` (`X-Agent-Secret` სათაურში).
+ძველი რეჟიმი (🎤 ღილაკით) უცვლელად მუშაობს.
+
+## 🐘 PostgreSQL + pgvector (ვექტორული ბაზა)
+
+დასრულებული გასაუბრებები (CV, საუბარი, შეფასება და Gemini embedding, 768 რიცხვი) ინახება PostgreSQL-ის ცხრილში `interviews`.
+HR-ის ძებნა („რომელი კანდიდატი შეესაბამება ვაკანსიას“) მუშაობს pgvector-ით: `ORDER BY embedding <=> ვაკანსიის_ვექტორი` (cosine distance), შემდეგ Gemini ხსნის შედეგს (RAG).
+
+1. შექმენით უფასო ბაზა [Neon](https://neon.tech)-ზე და დააკოპირეთ connection string.
+2. ჩაწერეთ `.env`-ში (და Render → Environment-ში): `DATABASE_URL=postgresql://...`
+3. გაუშვით საიტი. ცხრილი, `vector` extension და HNSW ინდექსი თავად შეიქმნება (`app/db.py`).
+
+`DATABASE_URL`-ის გარეშე პროგრამა ძველებურად ლოკალურ Chroma-ს (`chroma_db/`) იყენებს. რომელი ბაზაა ჩართული, ჩანს `GET /candidates`-ის პასუხში (`storage`).
+
+## 📊 მეტრიკები
+
+გვერდი: `/static/metrics.html` (ჩატში ზემოთ 📊 ღილაკი).
+
+| მეტრიკა | რას ზომავს |
+|---|---|
+| ASR Latency | ხმა → ტექსტი (Gemini STT) |
+| TTFT / LLM | AI-ს პასუხის დრო (streaming-მდე სრული დრო) |
+| TTS Latency | ტექსტი → ხმა (Gemini TTS) |
+| E2E — ⏹ → AI-ს ტექსტი | ⏹-ზე დაჭერიდან პასუხის ეკრანზე გამოჩენამდე |
+| E2E Latency | ⏹-ზე დაჭერიდან AI-ს ხმის დაწყებამდე |
+| WER | ამოცნობის შეცდომა: (შეცვლილი + გამოტოვებული + ზედმეტი) ÷ ნათქვამი სიტყვები |
+| LiveKit: EOU | გაჩუმებიდან „კანდიდატმა დაასრულა“ გადაწყვეტილებამდე |
+| LiveKit: ASR | ხმა → ტექსტი ზარში |
+| LiveKit: TTFT | LLM-ის პირველი სიტყვა (streaming) |
+| LiveKit: TTS | პირველი ხმის ნაწილი (TTFB) |
+| LiveKit: E2E | კანდიდატის გაჩუმებიდან AI-ს ხმის დაწყებამდე |
+
+თითოეულზე ითვლება P50 / P95 / P99. გაზომვები ინახება `metrics.jsonl`-ში (GitHub-ზე არ იტვირთება;
+Render-ის გადატვირთვისას იშლება). თავიდან დასაწყებად წაშალეთ `metrics.jsonl`.
+
+| API | აღწერა |
+|---|---|
+| `GET /metrics` | ყველა მეტრიკა: P50 / P95 / P99, WER |
+| `POST /metrics/e2e` | ბრაუზერიდან E2E დროის ჩაწერა |
+| `POST /metrics/wer` | WER ტესტი: ზუსტი ტექსტი + ჩანაწერი |
+
 ## შენიშვნები
 
 - სესიები ინახება მეხსიერებაში — სერვერის გადატვირთვისას იშლება.
