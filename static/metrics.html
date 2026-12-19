@@ -82,6 +82,12 @@
   </section>
 
   <section class="card">
+    <h2>🗣️ ხმის შემოწმება (ცოცხალი ზარი)</h2>
+    <p>პირველი გრძელი პასუხი ხმის ნიმუშია, ყოველი შემდეგი მას ედარება. similarity 1-თან ახლოს = იგივე ადამიანი. pitch და dB მხოლოდ ტექნიკური მონაცემია და შეფასებაზე არ მოქმედებს. 🔒 საჭიროა ადმინის პაროლი.</p>
+    <div id="voice"><button class="light" id="voiceBtn">🔒 ჩვენება</button></div>
+  </section>
+
+  <section class="card">
     <h2>🎤 WER-ის ტესტი</h2>
     <p>თითოეულ წინადადებაზე დააჭირეთ 🎤-ს, წაიკითხეთ ხმამაღლა და დააჭირეთ ⏹-ს. სისტემა ამოცნობილ ტექსტს ზუსტ ტექსტს შეადარებს. 🔒 საჭიროა ადმინის პაროლი.</p>
     <div id="sentences"></div>
@@ -104,6 +110,8 @@
         <li><b>E2E Latency</b> — ⏹-ზე დაჭერიდან AI-ს ხმის დაწყებამდე. მთლიანი ლოდინი, რასაც კანდიდატი გრძნობს.</li>
         <li><b>P50 / P95 / P99</b> — 100 გაზომვიდან 50, 95 ან 99 ამ დროზე სწრაფია.</li>
         <li><b>WER</b> — (შეცვლილი + გამოტოვებული + ზედმეტი სიტყვები) ÷ ნათქვამი სიტყვები.</li>
+        <li><b>Similarity</b> — ორი ხმის მსგავსება (cosine, ECAPA-ს 192 რიცხვი). ზღვარზე ნაკლები = შესაძლოა სხვა ადამიანი პასუხობს.</li>
+        <li><b>Pitch</b> — ხმის სიმაღლე (Hz, მედიანა). <b>dB</b> — ხმამაღლობა, მიკროფონზეა დამოკიდებული.</li>
       </ul>
     </details>
   </section>
@@ -149,6 +157,7 @@
       const data = await res.json();
       renderLatency(data.stages);
       renderWer(data.wer);
+      if (sessionStorage.getItem("adminPw")) loadVoice(false);
       $("updated").textContent = "განახლდა " + new Date().toLocaleTimeString("ka-GE");
     } catch {
       $("updated").textContent = "ჩატვირთვა ვერ მოხერხდა";
@@ -228,6 +237,51 @@
 
   function adminHeaders(pw) {
     return { "X-Admin-Password": encodeURIComponent(pw) };
+  }
+
+  async function loadVoice(ask) {
+    const pw = ask ? await getAdminPassword() : sessionStorage.getItem("adminPw");
+    if (!pw) return;
+    try {
+      const res = await fetch("/metrics/voice", { headers: adminHeaders(pw) });
+      const data = await res.json();
+      if (res.status === 401) sessionStorage.removeItem("adminPw");
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `შეცდომა (${res.status})`);
+      renderVoice(data);
+    } catch (err) {
+      $("voice").innerHTML = `<div class="empty">${escapeHtml(err.message)}</div><button class="light" id="voiceBtn">🔒 ჩვენება</button>`;
+    }
+  }
+
+  function renderVoice(data) {
+    if (!data.enabled) {
+      $("voice").innerHTML = '<div class="empty">ბაზა არ არის დაკავშირებული (DATABASE_URL .env-ში).</div>';
+      return;
+    }
+    if (!data.sessions.length) {
+      $("voice").innerHTML = '<div class="empty">ჯერ ცოცხალი ზარი არ ჩატარებულა.</div>';
+      return;
+    }
+    const status = (a) => a.same === null ? '<span class="good">ნიმუში შენახულია</span>'
+      : a.same ? '<span class="good">✅ იგივე ხმა</span>' : '<span class="bad">⚠️ სხვა ხმა?</span>';
+    const show = (v, unit) => v === null ? "—" : `${v}${unit}`;
+    $("voice").innerHTML = data.sessions.map((s) => `
+      <div class="stats">
+        <b>${new Date(s.started).toLocaleString("ka-GE")}</b>
+        <span>${escapeHtml(s.session_id)} · ${s.answers.length} პასუხი · ${s.suspicious
+          ? `<b class="bad">${s.suspicious} საეჭვო</b>` : '<b class="good">ერთი ადამიანი</b>'}</span>
+      </div>
+      <table>
+        <thead><tr><th>პასუხი</th><th class="num">similarity</th><th>სტატუსი</th><th class="num">pitch</th><th class="num">dB</th></tr></thead>
+        <tbody>${s.answers.map((a) => `
+          <tr>
+            <td>${a.turn}</td>
+            <td class="num ${a.same === false ? "bad" : ""}">${show(a.similarity, "")}</td>
+            <td>${status(a)}</td>
+            <td class="num">${show(a.pitch, " Hz")}</td>
+            <td class="num">${show(a.db, "")}</td>
+          </tr>`).join("")}</tbody>
+      </table>`).join('<div style="height:18px"></div>') + `<p class="hint">ზღვარი: ${data.threshold}</p>`;
   }
 
   const TARGET_RATE = 16000;
@@ -364,6 +418,7 @@
     if (btn) toggle(btn);
   });
   $("refreshBtn").addEventListener("click", load);
+  $("voice").addEventListener("click", (e) => { if (e.target.id === "voiceBtn") loadVoice(true); });
   load();
   setInterval(() => { if (!recorder) load(); }, 15000);
 </script>

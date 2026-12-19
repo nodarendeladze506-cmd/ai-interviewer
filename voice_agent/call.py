@@ -5,7 +5,7 @@ import asyncio
 from livekit import rtc
 from livekit.agents import AgentSession, ConversationItemAddedEvent, JobContext
 
-from . import voiceprint
+from . import prosody, voiceprint
 from .app_client import AppClient
 from .app_stt import AppSTT
 from .app_tts import AppTTS
@@ -31,6 +31,7 @@ class InterviewCall:
         self.voice_turn = 0
         self.voice_lock = asyncio.Lock()
         voice.on_fail = self.on_voice_fail
+        ears.on_fail = self.on_ears_fail
         if voiceprint.enabled():
             ears.on_audio = self.on_audio
             self.run(self.preload_voice_model())
@@ -97,24 +98,36 @@ class InterviewCall:
                 log_error("voiceprint", exc)
                 voiceprint.disable()
                 return
+            sound = await self.measure(pcm)
             self.voice_turn += 1
+            extra = f"pitch {sound['pitch']} Hz, {sound['db']} dB"
             if self.voice_ref is None:
                 self.voice_ref = vector
-                print(f"[Agent] voiceprint saved (answer {self.voice_turn})")
-                await self.save_voiceprint(vector, None)
+                print(f"[Agent] voiceprint saved (answer {self.voice_turn}), {extra}")
+                await self.save_voiceprint(vector, None, sound)
                 return
             score = voiceprint.similarity(self.voice_ref, vector)
             same = score >= VOICE_THRESHOLD
-            print(f"[Agent] voice similarity (answer {self.voice_turn}): {score:.2f} {'OK' if same else 'DIFFERENT VOICE?'}")
-            await self.save_voiceprint(vector, score)
+            print(f"[Agent] voice similarity (answer {self.voice_turn}): {score:.2f} {'OK' if same else 'DIFFERENT VOICE?'}, {extra}")
+            await self.save_voiceprint(vector, score, sound)
 
-    async def save_voiceprint(self, vector: list[float], score: float | None) -> None:
-        """Send the 192 numbers and the similarity to the app (raw audio is never sent)."""
+    async def measure(self, pcm) -> dict:
+        """Pitch and loudness of the answer; on any error the call goes on without them."""
+        try:
+            return await asyncio.to_thread(prosody.analyze, pcm)
+        except Exception as exc:
+            log_error("prosody", exc)
+            return {"pitch": None, "db": None}
+
+    async def save_voiceprint(self, vector: list[float], score: float | None, sound: dict) -> None:
+        """Send the 192 numbers, the similarity, pitch and dB to the app (raw audio is never sent)."""
         try:
             await self.app.post_json("/live/agent/voiceprint", {
                 "session_id": self.session_id,
                 "turn": self.voice_turn,
                 "similarity": score,
+                "pitch": sound["pitch"],
+                "db": sound["db"],
                 "embedding": vector,
             })
         except Exception as exc:
@@ -125,6 +138,13 @@ class InterviewCall:
         self.run(self.send(
             "interview.warning",
             "🔇 AI-ს ხმა ვერ ამოვიდა (Gemini TTS): " + text[:200] + " — პასუხს ჩატში წაიკითხავთ, გასაუბრება გრძელდება.",
+        ))
+
+    def on_ears_fail(self, text: str) -> None:
+        """STT failed for one answer: ask the candidate to repeat; the call goes on."""
+        self.run(self.send(
+            "interview.warning",
+            "🎤 პასუხი ვერ გავიგე (Gemini STT): " + text[:200] + " — გთხოვთ, გაიმეოროთ.",
         ))
 
     def on_error(self, event) -> None:

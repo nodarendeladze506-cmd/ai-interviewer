@@ -1,6 +1,7 @@
 """Audio helpers: 16 kHz WAV, Opus compression, silent WAV."""
 
 import io
+import threading
 import wave
 
 import av
@@ -11,14 +12,17 @@ from livekit.agents import utils
 from .logs import log_error
 from .settings import READ_CHARS_PER_SECOND, STT_SAMPLE_RATE, TTS_SAMPLE_RATE
 
+_resample_lock = threading.Lock()
+
 
 def to_wav_16k(buffer: utils.AudioBuffer) -> bytes:
-    """Mono 16 kHz WAV: about 3 times smaller than 48 kHz, so it uploads to Gemini faster."""
+    """Mono 16 kHz WAV: about 3 times smaller than 48 kHz. One resampler at a time: the native library is not thread-safe."""
     frame = rtc.combine_audio_frames(buffer)
     if frame.sample_rate == STT_SAMPLE_RATE:
         return frame.to_wav_bytes()
-    resampler = rtc.AudioResampler(frame.sample_rate, STT_SAMPLE_RATE, num_channels=frame.num_channels)
-    frames = resampler.push(frame) + resampler.flush()
+    with _resample_lock:
+        resampler = rtc.AudioResampler(frame.sample_rate, STT_SAMPLE_RATE, num_channels=frame.num_channels)
+        frames = resampler.push(frame) + resampler.flush()
     return rtc.combine_audio_frames(frames).to_wav_bytes() if frames else frame.to_wav_bytes()
 
 

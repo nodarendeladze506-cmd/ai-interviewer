@@ -28,6 +28,7 @@ LIVEKIT_URL = _env("LIVEKIT_URL")
 LIVEKIT_API_KEY = _env("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = _env("LIVEKIT_API_SECRET")
 DATABASE_URL = _env("DATABASE_URL")
+VOICE_THRESHOLD = float(_env("VOICE_THRESHOLD") or "0.50")
 
 MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"

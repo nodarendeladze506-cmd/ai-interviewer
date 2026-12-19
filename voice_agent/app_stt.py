@@ -9,6 +9,7 @@ from livekit.agents.types import NOT_GIVEN, NotGivenOr
 
 from .app_client import AppClient
 from .audio import compress_audio
+from .logs import log_error
 from .settings import MIN_SPEECH_SECONDS
 
 
@@ -27,6 +28,7 @@ class AppSTT(stt.STT):
         super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
         self.app = app
         self.on_audio = None
+        self.on_fail = None
 
     @property
     def model(self) -> str:
@@ -48,10 +50,16 @@ class AppSTT(stt.STT):
             return _text_event("")
         if self.on_audio:
             self.on_audio(frame)
-        audio, mime_type = await asyncio.to_thread(compress_audio, frame)
-        data = await self.app.post_json("/transcribe", {
-            "session_id": self.app.session_id,
-            "audio": base64.b64encode(audio).decode("ascii"),
-            "mime_type": mime_type,
-        })
+        try:
+            audio, mime_type = await asyncio.to_thread(compress_audio, frame)
+            data = await self.app.post_json("/transcribe", {
+                "session_id": self.app.session_id,
+                "audio": base64.b64encode(audio).decode("ascii"),
+                "mime_type": mime_type,
+            })
+        except Exception as exc:
+            text = log_error("STT", exc)
+            if self.on_fail:
+                self.on_fail(text)
+            return _text_event("")
         return _text_event(data.get("text", ""))

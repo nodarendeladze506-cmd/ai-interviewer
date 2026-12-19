@@ -28,5 +28,5 @@ USER_METRICS = {"end_of_turn_delay": "lk_eou", "transcription_delay": "lk_asr"}
 AGENT_METRICS = {"llm_node_ttft": "lk_ttft", "tts_node_ttfb": "lk_tts", "e2e_latency": "lk_e2e"}
 
 VOICEPRINT = (os.getenv("VOICEPRINT") or "on").strip().lower() == "on"
-VOICE_THRESHOLD = float(os.getenv("VOICE_THRESHOLD") or "0.30")
+VOICE_THRESHOLD = float(os.getenv("VOICE_THRESHOLD") or "0.50")
 VOICE_MIN_SECONDS = 2.0

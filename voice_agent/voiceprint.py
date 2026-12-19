@@ -58,4 +58,4 @@ def similarity(a: list[float], b: list[float]) -> float:
     x = np.asarray(a, dtype=float)
     y = np.asarray(b, dtype=float)
     norm = np.linalg.norm(x) * np.linalg.norm(y)
-    return float(x @ y / norm) if norm else 0.0
+    return float(np.clip(x @ y / norm, -1.0, 1.0)) if norm else 0.0
