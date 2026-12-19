@@ -7,3 +7,6 @@ chroma_db/
 metrics.jsonl
 agent_errors.log
 agent.log
+*.m4a
+*.wav
+models/

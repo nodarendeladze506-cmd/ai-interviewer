@@ -1,62 +1,62 @@
-"""TTS ადაპტერი: ტექსტი → ხმა ჩვენი /speak-ით (LiveKit წინადადება-წინადადება აგზავნის)."""
+"""TTS adapter: text to speech through our /speak endpoint (LiveKit sends it sentence by sentence)."""
 
-import asyncio  # ლუპის დროისთვის
+import asyncio
 
-from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, tts, utils  # LiveKit-ის TTS ნაწილები
+from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions, tts, utils
 
-from .app_client import AppClient  # აპთან კავშირი
-from .audio import silent_wav  # სიჩუმე, თუ TTS ჩავარდა
-from .logs import log_error  # შეცდომის ჩაწერა
-from .settings import TTS_PAUSE_SECONDS, TTS_SAMPLE_RATE  # პარამეტრები
+from .app_client import AppClient
+from .audio import silent_wav
+from .logs import log_error
+from .settings import TTS_PAUSE_SECONDS, TTS_SAMPLE_RATE
 
 
 class AppTTS(tts.TTS):
-    """ხმის ძრავა: შეცდომისას 120 წამით "დუმს" და on_fail-ს იძახებს."""
+    """On failure: stays muted for TTS_PAUSE_SECONDS and calls on_fail."""
 
     def __init__(self, app: AppClient):
-        super().__init__(  # მშობლის ინიციალიზაცია
-            capabilities=tts.TTSCapabilities(streaming=False),  # სტრიმინგის გარეშე
-            sample_rate=TTS_SAMPLE_RATE,  # 24k
-            num_channels=1,  # მონო
+        super().__init__(
+            capabilities=tts.TTSCapabilities(streaming=False),
+            sample_rate=TTS_SAMPLE_RATE,
+            num_channels=1,
         )
-        self.app = app  # აპის კლიენტი
-        self.muted_until = 0.0  # ამ დრომდე TTS-ს არ ვიძახებთ
-        self.on_fail = None  # ფუნქცია, რომელიც შეცდომისას გამოიძახება
+        self.app = app
+        self.muted_until = 0.0
+        self.on_fail = None
 
     @property
     def model(self) -> str:
-        return "gemini-tts"  # სახელი მეტრიკებისთვის
+        return "gemini-tts"
 
     @property
     def provider(self) -> str:
-        return "ai-interviewer"  # პროვაიდერის სახელი
+        return "ai-interviewer"
 
     def synthesize(self, text: str, *, conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS) -> tts.ChunkedStream:
-        return AppChunkedStream(tts=self, input_text=text, conn_options=conn_options)  # ერთი წინადადების ხმა
+        return AppChunkedStream(tts=self, input_text=text, conn_options=conn_options)
 
 
 class AppChunkedStream(tts.ChunkedStream):
-    """ერთი ტექსტის ნაჭრის ხმოვანება."""
+    """Speech for one piece of text."""
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
-        engine = self._tts  # ჩვენი AppTTS
-        wav = None  # ჯერ ხმა არ გვაქვს
-        loop = asyncio.get_running_loop()  # მიმდინარე ლუპი (დროისთვის)
-        if loop.time() >= engine.muted_until:  # "დუმილის" დრო გავიდა?
-            try:  # /speak-ის მცდელობა
-                wav = await engine.app.post_bytes("/speak", {"session_id": engine.app.session_id, "text": self.input_text})  # ხმა აპიდან
-            except Exception as exc:  # TTS ჩავარდა
-                text = log_error("ხმა (TTS)", exc)  # ვწერთ შეცდომას
-                engine.muted_until = loop.time() + TTS_PAUSE_SECONDS  # 120 წამით ვდუმვართ
-                if engine.on_fail:  # თუ ვინმე ელოდება
-                    engine.on_fail(text)  # ვატყობინებთ (ჩატში გაფრთხილება)
-        if wav is None:  # ხმა არ გვაქვს
-            wav = silent_wav(self.input_text)  # სიჩუმე, ტექსტი მაინც გამოჩნდება
-        output_emitter.initialize(  # გამომტანის მომზადება
-            request_id=utils.shortuuid(),  # უნიკალური id
-            sample_rate=TTS_SAMPLE_RATE,  # 24k
-            num_channels=1,  # მონო
-            mime_type="audio/wav",  # ფორმატი
+        engine = self._tts
+        wav = None
+        loop = asyncio.get_running_loop()
+        if loop.time() >= engine.muted_until:
+            try:
+                wav = await engine.app.post_bytes("/speak", {"session_id": engine.app.session_id, "text": self.input_text})
+            except Exception as exc:
+                text = log_error("ხმა (TTS)", exc)
+                engine.muted_until = loop.time() + TTS_PAUSE_SECONDS
+                if engine.on_fail:
+                    engine.on_fail(text)
+        if wav is None:
+            wav = silent_wav(self.input_text)
+        output_emitter.initialize(
+            request_id=utils.shortuuid(),
+            sample_rate=TTS_SAMPLE_RATE,
+            num_channels=1,
+            mime_type="audio/wav",
         )
-        output_emitter.push(wav)  # ხმის გადაცემა
-        output_emitter.flush()  # დასრულება
+        output_emitter.push(wav)
+        output_emitter.flush()

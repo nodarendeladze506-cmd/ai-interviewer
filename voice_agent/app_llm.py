@@ -1,54 +1,54 @@
-"""LLM ადაპტერი: LiveKit-ის "ტვინი" ჩვენი /live/agent/reply-ით."""
+"""LLM adapter: LiveKit's LLM through our /live/agent/reply endpoint."""
 
-from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, llm, utils  # LiveKit-ის LLM ნაწილები
-from livekit.plugins import google  # Google-ის მზა LLM (google რეჟიმისთვის)
+from livekit.agents import DEFAULT_API_CONNECT_OPTIONS, llm, utils
+from livekit.plugins import google
 
-from .app_client import AppClient  # აპთან კავშირი
-from .settings import GEMINI_API_KEY, LIVE_LLM, LLM_MODELS  # პარამეტრები
+from .app_client import AppClient
+from .settings import GEMINI_API_KEY, LIVE_LLM, LLM_MODELS
 
 
 class AppLLM(llm.LLM):
-    """LLM ჩვენი აპით: იგივე Gemini გამოძახება (retry, fallback), რაც ჩატში."""
+    """LLM through our app: the same Gemini call (retries, fallback) as the chat."""
 
     def __init__(self, app: AppClient):
-        super().__init__()  # მშობლის ინიციალიზაცია
-        self.app = app  # აპის კლიენტი
+        super().__init__()
+        self.app = app
 
     @property
     def model(self) -> str:
-        return "gemini-app"  # სახელი მეტრიკებისთვის
+        return "gemini-app"
 
     @property
     def provider(self) -> str:
-        return "ai-interviewer"  # პროვაიდერის სახელი
+        return "ai-interviewer"
 
     def chat(self, *, chat_ctx, tools=None, conn_options=DEFAULT_API_CONNECT_OPTIONS, **kwargs):
-        return AppLLMStream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)  # პასუხის ნაკადი
+        return AppLLMStream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
 
 
 class AppLLMStream(llm.LLMStream):
-    """ისტორიას აპს უგზავნის და პასუხს ერთ ნაჭრად აბრუნებს."""
+    """Send the history to the app and return the reply as one chunk."""
 
     async def _run(self) -> None:
-        app = self._llm.app  # აპის კლიენტი
-        messages = [  # ისტორია აპის ფორმატში
-            {"role": item.role, "text": (item.text_content or "")[:5000]}  # როლი + ტექსტი (მაქს. 5000)
-            for item in self._chat_ctx.items  # ყველა ჩანაწერი
-            if getattr(item, "type", "") == "message"  # მხოლოდ შეტყობინებები
-            and item.role in ("user", "assistant")  # მხოლოდ კანდიდატი და AI
-            and item.text_content  # ცარიელები არა
-        ][-400:]  # ბოლო 400
-        data = await app.post_json("/live/agent/reply", {"session_id": app.session_id, "messages": messages})  # აპს ვეკითხებით
-        self._event_ch.send_nowait(llm.ChatChunk(  # პასუხს LiveKit-ს ვაწვდით
-            id=utils.shortuuid(),  # უნიკალური id
-            delta=llm.ChoiceDelta(role="assistant", content=data.get("text", "")),  # AI-ს ტექსტი
+        app = self._llm.app
+        messages = [
+            {"role": item.role, "text": (item.text_content or "")[:5000]}
+            for item in self._chat_ctx.items
+            if getattr(item, "type", "") == "message"
+            and item.role in ("user", "assistant")
+            and item.text_content
+        ][-400:]
+        data = await app.post_json("/live/agent/reply", {"session_id": app.session_id, "messages": messages})
+        self._event_ch.send_nowait(llm.ChatChunk(
+            id=utils.shortuuid(),
+            delta=llm.ChoiceDelta(role="assistant", content=data.get("text", "")),
         ))
 
 
 def make_llm(app: AppClient) -> llm.LLM:
-    """LIVE_LLM=app → ჩვენი აპი; LIVE_LLM=google → სტრიმინგი (ნაკლები TTFT)."""
-    if LIVE_LLM == "google":  # პირდაპირი რეჟიმი
-        return llm.FallbackAdapter([  # თუ ერთი მოდელი ჩავარდა, შემდეგს ცდის
-            google.LLM(model=m, api_key=GEMINI_API_KEY, temperature=0.7) for m in LLM_MODELS  # მოდელი სიიდან
+    """LIVE_LLM=app (default): through our app. LIVE_LLM=google: streaming Gemini plugin (lower TTFT)."""
+    if LIVE_LLM == "google":
+        return llm.FallbackAdapter([
+            google.LLM(model=m, api_key=GEMINI_API_KEY, temperature=0.7) for m in LLM_MODELS
         ])
-    return AppLLM(app)  # ნაგულისხმევი: ჩვენი აპი
+    return AppLLM(app)

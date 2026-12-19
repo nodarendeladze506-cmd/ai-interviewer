@@ -1,59 +1,60 @@
-"""LiveKit ხმოვანი აგენტი: ცოცხალი გასაუბრება (VAD -> STT -> LLM -> TTS).
+"""LiveKit voice agent: a live interview you can interrupt (VAD -> STT -> LLM -> TTS).
 
-გაშვება (მეორე ტერმინალში, ვებ-აპის გვერდით):  python agent.py dev
-ნაწილები voice_agent/ საქაღალდეშია; აქ მხოლოდ "აწყობაა".
+Run next to the web app (second terminal):  python agent.py dev
+The parts live in voice_agent/; this file only wires them together.
 """
 
-from livekit.agents import AgentServer, AgentSession, JobContext, JobProcess, cli  # LiveKit-ის სერვერი
-from livekit.plugins import silero  # Silero VAD (ხმის აღმომჩენი)
+from livekit.agents import AgentServer, AgentSession, JobContext, JobProcess, cli
+from livekit.plugins import silero
 
-from voice_agent.app_client import AppClient  # აპთან კავშირი
-from voice_agent.app_llm import make_llm  # LLM-ის არჩევა
-from voice_agent.app_stt import AppSTT  # ხმა → ტექსტი
-from voice_agent.app_tts import AppTTS  # ტექსტი → ხმა
-from voice_agent.call import InterviewCall  # ზარის ლოგიკა
-from voice_agent.interviewer import Interviewer  # AI ინტერვიუერი
-from voice_agent.logs import log_error, log_warnings_to_file  # ლოგები
-from voice_agent.settings import AGENT_NAME  # აგენტის სახელი
+from voice_agent.app_client import AppClient
+from voice_agent.app_llm import make_llm
+from voice_agent.app_stt import AppSTT
+from voice_agent.app_tts import AppTTS
+from voice_agent.call import InterviewCall
+from voice_agent.interviewer import Interviewer
+from voice_agent.logs import log_error, log_warnings_to_file
+from voice_agent.settings import AGENT_NAME
 
 
 def prewarm(proc: JobProcess) -> None:
-    """VAD-ს წინასწარ ვტვირთავთ, რომ ზარი სწრაფად დაიწყოს."""
-    proc.userdata["vad"] = silero.VAD.load()  # მოდელი პროცესის მეხსიერებაში
+    """Load the VAD once per process so a call starts quickly."""
+    proc.userdata["vad"] = silero.VAD.load()
 
 
-server = AgentServer(setup_fnc=prewarm)  # აგენტის სერვერი
+server = AgentServer(setup_fnc=prewarm)
 
 
-@server.rtc_session(agent_name=AGENT_NAME)  # ამ სახელით გამოიძახებს LiveKit
+@server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: JobContext) -> None:
-    """ყოველი ახალი ზარი აქედან იწყება."""
-    log_warnings_to_file()  # გაფრთხილებები ფაილში
-    session_id = ctx.room.name  # ოთახის სახელი = სესიის id
-    print(f"[Agent] ზარი დაიწყო: {session_id}")  # ტერმინალში ბეჭდვა
-    app = AppClient(session_id)  # აპის კლიენტი
-    ctx.add_shutdown_callback(app.close)  # ბოლოს კავშირს დავხურავთ
+    """Every new call starts here."""
+    log_warnings_to_file()
+    session_id = ctx.room.name
+    print(f"[Agent] ზარი დაიწყო: {session_id}")
+    app = AppClient(session_id)
+    ctx.add_shutdown_callback(app.close)
 
-    try:  # სესიის ინფორმაციის წამოღება
-        info = await app.get_json(f"/live/agent/session/{session_id}")  # ინსტრუქცია + სტატუსი
-    except Exception as exc:  # ვერ წამოვიღეთ
-        log_error("სესიის წაკითხვა", exc)  # ვწერთ შეცდომას
-        raise  # ზარს ვწყვეტთ
-    if info.get("finished"):  # უკვე დასრულებულია?
-        return  # არაფერს ვაკეთებთ
+    try:
+        info = await app.get_json(f"/live/agent/session/{session_id}")
+    except Exception as exc:
+        log_error("სესიის წაკითხვა", exc)
+        raise
+    if info.get("finished"):
+        return
 
-    voice = AppTTS(app)  # ხმის ძრავა
-    session = AgentSession(  # ხმოვანი სესია: VAD + STT + LLM + TTS
-        vad=ctx.proc.userdata["vad"],  # წინასწარ ჩატვირთული VAD
-        stt=AppSTT(app),  # ჩვენი STT
-        llm=make_llm(app),  # ჩვენი LLM
-        tts=voice,  # ჩვენი TTS
-        turn_handling={"turn_detection": "vad", "endpointing": {"min_delay": 0.8}},  # 0.8 წმ სიჩუმე = რიგის დასრულება
+    voice = AppTTS(app)
+    ears = AppSTT(app)
+    session = AgentSession(
+        vad=ctx.proc.userdata["vad"],
+        stt=ears,
+        llm=make_llm(app),
+        tts=voice,
+        turn_handling={"turn_detection": "vad", "endpointing": {"min_delay": 0.8}},
     )
-    agent = Interviewer(info["instruction"])  # ინტერვიუერი აპის ინსტრუქციით
-    InterviewCall(ctx, app, session, agent, voice)  # მოვლენების მიერთება
-    await session.start(agent=agent, room=ctx.room, record=False)  # ზარის დაწყება
+    agent = Interviewer(info["instruction"])
+    InterviewCall(ctx, app, session, agent, voice, ears)
+    await session.start(agent=agent, room=ctx.room, record=False)
 
 
-if __name__ == "__main__":  # თუ ფაილი პირდაპირ გაიშვა
-    cli.run_app(server)  # LiveKit-ის CLI (dev / start)
+if __name__ == "__main__":
+    cli.run_app(server)

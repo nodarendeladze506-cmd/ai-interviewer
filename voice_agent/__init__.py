@@ -1,1 +1,1 @@
-"""voice_agent — ცოცხალი ზარის აგენტის ნაწილები (agent.py აქედან იღებს ყველაფერს)."""
+"""Parts of the live-call voice agent (agent.py wires them together)."""

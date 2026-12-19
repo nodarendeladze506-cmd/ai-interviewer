@@ -1,102 +1,158 @@
-"""InterviewCall: ერთი ზარის ლოგიკა — ტრანსკრიპტი, მეტრიკები, შეტყობინებები, დასრულება."""
+"""InterviewCall: one call's logic: transcript, metrics, messages, voice check and finishing."""
 
-import asyncio  # ფონური ამოცანებისთვის
+import asyncio
 
-from livekit.agents import AgentSession, ConversationItemAddedEvent, JobContext  # LiveKit ტიპები
+from livekit import rtc
+from livekit.agents import AgentSession, ConversationItemAddedEvent, JobContext
 
-from .app_client import AppClient  # აპთან კავშირი
-from .app_tts import AppTTS  # ხმის ძრავა
-from .interviewer import Interviewer  # ჩვენი აგენტი
-from .logs import log_error  # შეცდომის ჩაწერა
-from .settings import AGENT_METRICS, END_MARKER, GREETING, USER_METRICS  # მუდმივები
+from . import voiceprint
+from .app_client import AppClient
+from .app_stt import AppSTT
+from .app_tts import AppTTS
+from .audio import to_pcm_16k
+from .interviewer import Interviewer
+from .logs import log_error
+from .settings import AGENT_METRICS, END_MARKER, GREETING, USER_METRICS, VOICE_MIN_SECONDS, VOICE_THRESHOLD
 
 
 class InterviewCall:
-    """აკავშირებს სესიის მოვლენებს ჩვენს ფუნქციებთან."""
+    """Connects the session events to our handlers."""
 
-    def __init__(self, ctx: JobContext, app: AppClient, session: AgentSession, agent: Interviewer, voice: AppTTS):
-        self.ctx = ctx  # LiveKit-ის სამუშაო კონტექსტი (ოთახი)
-        self.app = app  # აპის კლიენტი
-        self.session = session  # ხმოვანი სესია
-        self.agent = agent  # ინტერვიუერი
-        self.session_id = ctx.room.name  # ოთახის სახელი = სესიის id
-        self.transcript: list[dict] = []  # საუბრის ჩანაწერი შეფასებისთვის
-        self.tasks: set[asyncio.Task] = set()  # გაშვებული ფონური ამოცანები
-        self.finishing = False  # დასრულება უკვე დაიწყო?
-        voice.on_fail = self.on_voice_fail  # TTS-ის შეცდომისას ეს გამოიძახება
-        session.on("error", self.on_error)  # სესიის შეცდომა → on_error
-        session.on("conversation_item_added", self.on_item)  # ახალი რეპლიკა → on_item
+    def __init__(self, ctx: JobContext, app: AppClient, session: AgentSession, agent: Interviewer, voice: AppTTS, ears: AppSTT):
+        self.ctx = ctx
+        self.app = app
+        self.session = session
+        self.agent = agent
+        self.session_id = ctx.room.name
+        self.transcript: list[dict] = []
+        self.tasks: set[asyncio.Task] = set()
+        self.finishing = False
+        self.voice_ref: list[float] | None = None
+        self.voice_turn = 0
+        self.voice_lock = asyncio.Lock()
+        voice.on_fail = self.on_voice_fail
+        if voiceprint.enabled():
+            ears.on_audio = self.on_audio
+            self.run(self.preload_voice_model())
+        session.on("error", self.on_error)
+        session.on("conversation_item_added", self.on_item)
 
     def run(self, coro) -> None:
-        """ფონური ამოცანის გაშვება (ისე, რომ Python-მა არ "დაკარგოს")."""
-        task = asyncio.create_task(coro)  # ამოცანის შექმნა
-        self.tasks.add(task)  # ვინახავთ მიმართვას
-        task.add_done_callback(self.tasks.discard)  # დასრულებისას ვშლით
+        """Start a background task and keep a reference so it is not garbage collected."""
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
 
     async def send(self, topic: str, text: str) -> None:
-        """ტექსტის გაგზავნა ბრაუზერში (topic-ით: status, warning, evaluation...)."""
-        try:  # გაგზავნის მცდელობა
-            await self.ctx.room.local_participant.send_text(text, topic=topic)  # ოთახში გაგზავნა
-        except Exception as exc:  # ვერ გაიგზავნა
-            log_error(f"{topic} გაგზავნა", exc)  # ვწერთ შეცდომას
+        """Send text to the browser on a topic (status, warning, evaluation...)."""
+        try:
+            await self.ctx.room.local_participant.send_text(text, topic=topic)
+        except Exception as exc:
+            log_error(f"{topic} გაგზავნა", exc)
 
     async def post_metrics(self, items: list[dict]) -> None:
-        """LiveKit-ის მეტრიკების გაგზავნა აპში (metrics.jsonl)."""
-        try:  # გაგზავნის მცდელობა
-            await self.app.post_json("/live/agent/metrics", {"items": items})  # აპზე POST
-        except Exception as exc:  # ვერ გაიგზავნა
-            log_error("მეტრიკა", exc)  # ვწერთ შეცდომას
+        """Send LiveKit metrics to the app (metrics.jsonl)."""
+        try:
+            await self.app.post_json("/live/agent/metrics", {"items": items})
+        except Exception as exc:
+            log_error("მეტრიკა", exc)
 
     async def finish(self) -> None:
-        """დასრულება: ვჩერდებით, ვიღებთ შეფასებას, ვაგზავნით და ვთიშავთ."""
-        self.session.input.set_audio_enabled(False)  # კანდიდატის მიკროფონს აღარ ვუსმენთ
-        for _ in range(300):  # მაქსიმუმ 60 წამი (300 × 0.2)
-            if self.session.agent_state != "speaking":  # AI ლაპარაკს მორჩა?
-                break  # ციკლიდან გამოსვლა
-            await asyncio.sleep(0.2)  # ცოტა ვიცდით
-        await self.send("interview.status", "შეფასება მზადდება...")  # სტატუსი ბრაუზერში
-        try:  # შეფასების მოთხოვნა
-            data = await self.app.post_json("/live/agent/finish", {"session_id": self.session_id, "transcript": self.transcript})  # აპი აფასებს
-            await self.send("interview.evaluation", data["evaluation"])  # შეფასება ბრაუზერში
-        except Exception as exc:  # შეფასება ჩავარდა
-            log_error("შეფასება", exc)  # ვწერთ შეცდომას
-            await self.send("interview.error", "შეფასება ვერ მოხერხდა. სცადეთ თავიდან.")  # ვატყობინებთ
-        await asyncio.sleep(2)  # შეტყობინებას დრო მივცეთ
-        self.ctx.shutdown("interview finished")  # აგენტი ტოვებს ოთახს
+        """Finish: stop listening, get the evaluation, send it and leave the room."""
+        self.session.input.set_audio_enabled(False)
+        for _ in range(300):
+            if self.session.agent_state != "speaking":
+                break
+            await asyncio.sleep(0.2)
+        await self.send("interview.status", "შეფასება მზადდება...")
+        try:
+            data = await self.app.post_json("/live/agent/finish", {"session_id": self.session_id, "transcript": self.transcript})
+            await self.send("interview.evaluation", data["evaluation"])
+        except Exception as exc:
+            log_error("შეფასება", exc)
+            await self.send("interview.error", "შეფასება ვერ მოხერხდა. სცადეთ თავიდან.")
+        await asyncio.sleep(2)
+        self.ctx.shutdown("interview finished")
+
+    async def preload_voice_model(self) -> None:
+        """Load the ECAPA model in the background (the first run downloads it)."""
+        try:
+            await asyncio.to_thread(voiceprint.load_model)
+        except Exception as exc:
+            log_error("voice model", exc)
+            voiceprint.disable()
+
+    def on_audio(self, frame: rtc.AudioFrame) -> None:
+        """STT handed us the candidate's answer: check the voice in the background."""
+        if voiceprint.enabled() and frame.duration >= VOICE_MIN_SECONDS:
+            self.run(self.check_voice(frame))
+
+    async def check_voice(self, frame: rtc.AudioFrame) -> None:
+        """The first long answer is the reference (enrollment); every later one is compared with it."""
+        async with self.voice_lock:
+            try:
+                pcm = await asyncio.to_thread(to_pcm_16k, frame)
+                vector = await asyncio.to_thread(voiceprint.embed, pcm)
+            except Exception as exc:
+                log_error("voiceprint", exc)
+                voiceprint.disable()
+                return
+            self.voice_turn += 1
+            if self.voice_ref is None:
+                self.voice_ref = vector
+                print(f"[Agent] voiceprint saved (answer {self.voice_turn})")
+                await self.save_voiceprint(vector, None)
+                return
+            score = voiceprint.similarity(self.voice_ref, vector)
+            same = score >= VOICE_THRESHOLD
+            print(f"[Agent] voice similarity (answer {self.voice_turn}): {score:.2f} {'OK' if same else 'DIFFERENT VOICE?'}")
+            await self.save_voiceprint(vector, score)
+
+    async def save_voiceprint(self, vector: list[float], score: float | None) -> None:
+        """Send the 192 numbers and the similarity to the app (raw audio is never sent)."""
+        try:
+            await self.app.post_json("/live/agent/voiceprint", {
+                "session_id": self.session_id,
+                "turn": self.voice_turn,
+                "similarity": score,
+                "embedding": vector,
+            })
+        except Exception as exc:
+            log_error("voiceprint save", exc)
 
     def on_voice_fail(self, text: str) -> None:
-        """TTS ჩავარდა: ჩატში გაფრთხილება."""
-        self.run(self.send(  # ფონურად ვაგზავნით
-            "interview.warning",  # გაფრთხილების თემა
-            "🔇 AI-ს ხმა ვერ ამოვიდა (Gemini TTS): " + text[:200] + " — პასუხს ჩატში წაიკითხავთ, გასაუბრება გრძელდება.",  # ტექსტი
+        """TTS failed: show a warning in the chat."""
+        self.run(self.send(
+            "interview.warning",
+            "🔇 AI-ს ხმა ვერ ამოვიდა (Gemini TTS): " + text[:200] + " — პასუხს ჩატში წაიკითხავთ, გასაუბრება გრძელდება.",
         ))
 
     def on_error(self, event) -> None:
-        """სესიის ნებისმიერი შეცდომა: ვწერთ და ჩატში ვაჩვენებთ."""
-        text = log_error(f"შეცდომა ({type(event.source).__name__})", event.error)  # ჩაწერა
-        self.run(self.send("interview.warning", f"⚠️ აგენტის შეცდომა: {text[:300]}"))  # ჩატში გაფრთხილება
+        """Any session error: log it and show it in the chat."""
+        text = log_error(f"შეცდომა ({type(event.source).__name__})", event.error)
+        self.run(self.send("interview.warning", f"⚠️ აგენტის შეცდომა: {text[:300]}"))
 
     def on_item(self, event: ConversationItemAddedEvent) -> None:
-        """ახალი რეპლიკა: ტრანსკრიპტში ჩაწერა, მეტრიკები, საჭიროებისას დასრულება."""
-        item = event.item  # ახალი ჩანაწერი
-        if getattr(item, "type", "") != "message" or item.role not in ("user", "assistant"):  # შეტყობინება არაა?
-            return  # გამოვტოვებთ
-        text = (item.text_content or "").replace(END_MARKER, "").strip()  # სუფთა ტექსტი
-        if item.role == "user" and text == GREETING and not self.transcript:  # ეს ჩვენი ხელოვნური მისალმებაა?
-            return  # ტრანსკრიპტში არ ვწერთ
-        if text:  # ტექსტი არის?
-            self.transcript.append({"role": item.role, "text": text[:5000]})  # ვამატებთ ტრანსკრიპტს
+        """New message: add it to the transcript, send metrics, finish when needed."""
+        item = event.item
+        if getattr(item, "type", "") != "message" or item.role not in ("user", "assistant"):
+            return
+        text = (item.text_content or "").replace(END_MARKER, "").strip()
+        if item.role == "user" and text == GREETING and not self.transcript:
+            return
+        if text:
+            self.transcript.append({"role": item.role, "text": text[:5000]})
 
-        names = USER_METRICS if item.role == "user" else AGENT_METRICS  # რომელი მეტრიკები გვჭირდება
-        report = item.metrics or {}  # LiveKit-ის გაზომვები
-        items = [  # ჩვენს ფორმატში
-            {"stage": stage, "ms": round(report[key] * 1000)}  # წამები → მილიწამები
-            for key, stage in names.items()  # თითოეული მეტრიკა
-            if report.get(key) is not None and report[key] >= 0  # მხოლოდ ნამდვილი მნიშვნელობები
+        names = USER_METRICS if item.role == "user" else AGENT_METRICS
+        report = item.metrics or {}
+        items = [
+            {"stage": stage, "ms": round(report[key] * 1000)}
+            for key, stage in names.items()
+            if report.get(key) is not None and report[key] >= 0
         ]
-        if items:  # რამე გაიზომა?
-            self.run(self.post_metrics(items))  # ფონურად ვაგზავნით
+        if items:
+            self.run(self.post_metrics(items))
 
-        if item.role == "assistant" and self.agent.said_goodbye and not self.finishing:  # AI დაემშვიდობა?
-            self.finishing = True  # მეორედ აღარ დავიწყოთ
-            self.run(self.finish())  # დასრულება
+        if item.role == "assistant" and self.agent.said_goodbye and not self.finishing:
+            self.finishing = True
+            self.run(self.finish())

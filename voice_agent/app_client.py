@@ -1,38 +1,38 @@
-"""AppClient: აგენტი ამით ელაპარაკება ჩვენს FastAPI აპს (HTTP)."""
+"""AppClient: how the agent talks to our FastAPI app over HTTP."""
 
-import aiohttp  # ასინქრონული HTTP კლიენტი
+import aiohttp
 
-from .settings import AGENT_SECRET, APP_URL  # აპის მისამართი და საიდუმლო
+from .settings import AGENT_SECRET, APP_URL
 
 
 class AppClient:
-    """სესიის ინსტრუქცია, STT, TTS, შეფასება და მეტრიკები — ყველა აპიდან."""
+    """Session instruction, STT, TTS, evaluation and metrics, all through the app."""
 
     def __init__(self, session_id: str):
-        self.session_id = session_id  # რომელი გასაუბრებაა
-        self.http = aiohttp.ClientSession(  # ერთი HTTP სესია მთელი ზარისთვის
-            headers={"X-Agent-Secret": AGENT_SECRET},  # ყველა მოთხოვნას საიდუმლო მიჰყვება
-            timeout=aiohttp.ClientTimeout(total=120),  # მაქსიმუმ 120 წამი
+        self.session_id = session_id
+        self.http = aiohttp.ClientSession(
+            headers={"X-Agent-Secret": AGENT_SECRET},
+            timeout=aiohttp.ClientTimeout(total=120),
         )
 
     async def _check(self, resp: aiohttp.ClientResponse) -> None:
-        if resp.status >= 400:  # შეცდომის კოდია?
-            raise RuntimeError(f"{resp.url.path}: {resp.status} {await resp.text()}")  # ვაგდებთ შეცდომას
+        if resp.status >= 400:
+            raise RuntimeError(f"{resp.url.path}: {resp.status} {await resp.text()}")
 
     async def get_json(self, path: str) -> dict:
-        async with self.http.get(APP_URL + path) as resp:  # GET მოთხოვნა
-            await self._check(resp)  # შემოწმება
-            return await resp.json()  # JSON პასუხი
+        async with self.http.get(APP_URL + path) as resp:
+            await self._check(resp)
+            return await resp.json()
 
     async def post_json(self, path: str, body: dict) -> dict:
-        async with self.http.post(APP_URL + path, json=body) as resp:  # POST JSON-ით
-            await self._check(resp)  # შემოწმება
-            return await resp.json()  # JSON პასუხი
+        async with self.http.post(APP_URL + path, json=body) as resp:
+            await self._check(resp)
+            return await resp.json()
 
     async def post_bytes(self, path: str, body: dict) -> bytes:
-        async with self.http.post(APP_URL + path, json=body) as resp:  # POST (მაგ. /speak)
-            await self._check(resp)  # შემოწმება
-            return await resp.read()  # ნედლი ბაიტები (WAV)
+        async with self.http.post(APP_URL + path, json=body) as resp:
+            await self._check(resp)
+            return await resp.read()
 
     async def close(self) -> None:
-        await self.http.close()  # კავშირის დახურვა ზარის ბოლოს
+        await self.http.close()

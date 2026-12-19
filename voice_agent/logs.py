@@ -1,42 +1,42 @@
-"""ლოგები: შეცდომების ბეჭდვა და agent_errors.log-ში ჩაწერა."""
+"""Logging: print errors and append them to agent_errors.log."""
 
-import logging  # Python-ის ლოგირების სისტემა
-import traceback  # შეცდომის სრული კვალისთვის
-from datetime import datetime  # დროის ჩასაწერად
+import logging
+import traceback
+from datetime import datetime
 
-from .settings import ERROR_LOG  # ლოგ ფაილის მისამართი
+from .settings import ERROR_LOG
 
 
 def log_error(where: str, error) -> str:
-    """შეცდომას ბეჭდავს და ფაილში წერს; აბრუნებს მოკლე ტექსტს."""
-    error = getattr(error, "error", error)  # თუ შიგნით არის .error, ის ავიღოთ
-    is_exc = isinstance(error, BaseException)  # ნამდვილი exception არის?
-    text = f"{type(error).__name__}: {error}" if is_exc else str(error)  # მოკლე ტექსტი
-    detail = "".join(traceback.format_exception(error)) if is_exc else ""  # სრული კვალი
-    print(f"[Agent] {where}: {text}")  # ტერმინალში ბეჭდვა
-    try:  # ფაილში ჩაწერის მცდელობა
-        with ERROR_LOG.open("a", encoding="utf-8") as f:  # ფაილის ბოლოში დამატება
-            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} | {where} ===\n{text}\n{detail}")  # ჩანაწერი
-    except OSError:  # ფაილი ვერ გაიხსნა
-        pass  # ვაგრძელებთ ჩუმად
-    return text  # ტექსტს ვაბრუნებთ (ჩატში საჩვენებლად)
+    """Print the error, append it to agent_errors.log and return a short text."""
+    error = getattr(error, "error", error)
+    is_exc = isinstance(error, BaseException)
+    text = f"{type(error).__name__}: {error}" if is_exc else str(error)
+    detail = "".join(traceback.format_exception(error)) if is_exc else ""
+    print(f"[Agent] {where}: {text}")
+    try:
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} | {where} ===\n{text}\n{detail}")
+    except OSError:
+        pass
+    return text
 
 
 class _Quiet(logging.Filter):
-    """ფილტრი: "event loop blocked" გაფრთხილებებს ფაილში არ ვწერთ."""
+    """Skip the noisy "event loop blocked" warnings."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        return "event loop blocked" not in record.getMessage()  # False = გამოტოვება
+        return "event loop blocked" not in record.getMessage()
 
 
 def log_warnings_to_file() -> None:
-    """LiveKit-ის გაფრთხილებებსაც ფაილში ვწერთ (ერთხელ)."""
-    root = logging.getLogger()  # მთავარი logger
-    if any(getattr(h, "_ai_interviewer", False) for h in root.handlers):  # უკვე დამატებულია?
-        return  # მეორედ არ ვამატებთ
-    handler = logging.FileHandler(ERROR_LOG, encoding="utf-8")  # ფაილში მწერი
-    handler._ai_interviewer = True  # ჩვენი ნიშანი, რომ ვიცნოთ
-    handler.setLevel(logging.WARNING)  # მხოლოდ WARNING და ზემოთ
-    handler.addFilter(_Quiet())  # ზედმეტი ხმაურის ფილტრი
-    handler.setFormatter(logging.Formatter("\n=== %(asctime)s | %(levelname)s %(name)s ===\n%(message)s"))  # ფორმატი
-    root.addHandler(handler)  # მიმაგრება
+    """Also write LiveKit warnings and errors to agent_errors.log (added once)."""
+    root = logging.getLogger()
+    if any(getattr(h, "_ai_interviewer", False) for h in root.handlers):
+        return
+    handler = logging.FileHandler(ERROR_LOG, encoding="utf-8")
+    handler._ai_interviewer = True
+    handler.setLevel(logging.WARNING)
+    handler.addFilter(_Quiet())
+    handler.setFormatter(logging.Formatter("\n=== %(asctime)s | %(levelname)s %(name)s ===\n%(message)s"))
+    root.addHandler(handler)

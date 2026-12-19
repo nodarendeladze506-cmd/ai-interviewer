@@ -1,29 +1,29 @@
-"""ტექსტის გასუფთავება: END_MARKER და Markdown სიმბოლოები არ უნდა წაიკითხოს."""
+"""Text cleanup: END_MARKER and Markdown symbols must never be spoken."""
 
-import re  # რეგულარული გამოსახულებები
+import re
 
-from .settings import END_MARKER  # დასრულების ნიშანი
+from .settings import END_MARKER
 
-MARKDOWN = re.compile(r"[*#_`>]")  # Markdown სიმბოლოები, რომლებსაც ვშლით
+MARKDOWN = re.compile(r"[*#_`>]")
 
 
 def _hold_back(pending: str) -> tuple[str, str]:
-    """ყოფს (მზა, შენახული): END_MARKER-ის შესაძლო დასაწყისს ვინახავთ შემდეგ ნაჭრამდე."""
-    pending = pending.replace(END_MARKER, "")  # სრულ ნიშანს ვშლით
-    for size in range(len(END_MARKER) - 1, 0, -1):  # გრძლიდან მოკლემდე
-        if pending.endswith(END_MARKER[:size]):  # ბოლო ნიშნის დასაწყისს ჰგავს?
-            return pending[:-size], pending[-size:]  # მას ჯერ არ ვაგზავნით
-    return pending, ""  # ყველაფერი მზადაა
+    """Split text into (ready, kept): keep a possible start of END_MARKER until the next chunk."""
+    pending = pending.replace(END_MARKER, "")
+    for size in range(len(END_MARKER) - 1, 0, -1):
+        if pending.endswith(END_MARKER[:size]):
+            return pending[:-size], pending[-size:]
+    return pending, ""
 
 
 async def clean_text(text):
-    """LLM-ის ტექსტს ნაჭრებად ასუფთავებს, სანამ ითქმება ან ჩატში გამოჩნდება."""
-    pending = ""  # ჯერ გაუგზავნელი ტექსტი
-    async for chunk in text:  # ყოველი ახალი ნაჭერი
-        pending += str(chunk)  # ვამატებთ
-        ready, pending = _hold_back(pending)  # ვყოფთ მზა/შენახულად
-        if ready:  # რაიმე მზადაა?
-            yield MARKDOWN.sub("", ready)  # Markdown-ის გარეშე ვაგზავნით
-    rest = pending.replace(END_MARKER, "")  # ბოლოს დარჩენილი
-    if rest:  # თუ რამე დარჩა
-        yield MARKDOWN.sub("", rest)  # ისიც გავაგზავნოთ
+    """Remove END_MARKER and Markdown symbols from the LLM text before it is spoken or shown."""
+    pending = ""
+    async for chunk in text:
+        pending += str(chunk)
+        ready, pending = _hold_back(pending)
+        if ready:
+            yield MARKDOWN.sub("", ready)
+    rest = pending.replace(END_MARKER, "")
+    if rest:
+        yield MARKDOWN.sub("", rest)

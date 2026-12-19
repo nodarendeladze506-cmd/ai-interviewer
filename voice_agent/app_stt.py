@@ -1,54 +1,57 @@
-"""STT ადაპტერი: ხმა → ტექსტი ჩვენი /transcribe-ით (Gemini კარგად იცის ქართული)."""
+"""STT adapter: speech to text through our /transcribe endpoint (Gemini, good with Georgian)."""
 
-import asyncio  # შეკუმშვა ცალკე ნაკადში
-import base64  # ბაიტები → ტექსტი JSON-ისთვის
+import asyncio
+import base64
 
-from livekit import rtc  # აუდიო ფრეიმები
-from livekit.agents import APIConnectOptions, stt, utils  # LiveKit-ის STT ნაწილები
-from livekit.agents.types import NOT_GIVEN, NotGivenOr  # "არ მოცემულა" ტიპები
+from livekit import rtc
+from livekit.agents import APIConnectOptions, stt, utils
+from livekit.agents.types import NOT_GIVEN, NotGivenOr
 
-from .app_client import AppClient  # აპთან კავშირი
-from .audio import compress_audio  # Opus/WAV შეკუმშვა
-from .settings import MIN_SPEECH_SECONDS  # მინიმალური ხანგრძლივობა
+from .app_client import AppClient
+from .audio import compress_audio
+from .settings import MIN_SPEECH_SECONDS
 
 
 def _text_event(text: str) -> stt.SpeechEvent:
-    """საბოლოო ტრანსკრიფციის მოვლენა მოცემული ტექსტით."""
-    return stt.SpeechEvent(  # LiveKit-ის ფორმატი
-        type=stt.SpeechEventType.FINAL_TRANSCRIPT,  # საბოლოო შედეგი
-        alternatives=[stt.SpeechData(language="ka", text=text)],  # ქართული ტექსტი
+    """A final transcript event with the given text."""
+    return stt.SpeechEvent(
+        type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+        alternatives=[stt.SpeechData(language="ka", text=text)],
     )
 
 
 class AppSTT(stt.STT):
-    """მთლიანი ფრაზა ერთად იგზავნება (არა სტრიმინგი)."""
+    """Sends each whole utterance at once (no streaming)."""
 
     def __init__(self, app: AppClient):
-        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))  # სტრიმინგის გარეშე
-        self.app = app  # აპის კლიენტი
+        super().__init__(capabilities=stt.STTCapabilities(streaming=False, interim_results=False))
+        self.app = app
+        self.on_audio = None
 
     @property
     def model(self) -> str:
-        return "gemini-stt"  # სახელი მეტრიკებისთვის
+        return "gemini-stt"
 
     @property
     def provider(self) -> str:
-        return "ai-interviewer"  # პროვაიდერის სახელი
+        return "ai-interviewer"
 
     async def _recognize_impl(
         self,
-        buffer: utils.AudioBuffer,  # ჩაწერილი ხმა
+        buffer: utils.AudioBuffer,
         *,
-        language: NotGivenOr[str] = NOT_GIVEN,  # ენა (არ ვიყენებთ)
-        conn_options: APIConnectOptions,  # კავშირის პარამეტრები
+        language: NotGivenOr[str] = NOT_GIVEN,
+        conn_options: APIConnectOptions,
     ) -> stt.SpeechEvent:
-        frame = rtc.combine_audio_frames(buffer)  # ერთ ფრეიმად გაერთიანება
-        if frame.duration < MIN_SPEECH_SECONDS:  # ძალიან მოკლეა (ხველა, ხმაური)?
-            return _text_event("")  # ცარიელი ტექსტი
-        audio, mime_type = await asyncio.to_thread(compress_audio, frame)  # შეკუმშვა (ლუპს არ ბლოკავს)
-        data = await self.app.post_json("/transcribe", {  # აპზე გაგზავნა
-            "session_id": self.app.session_id,  # სესია
-            "audio": base64.b64encode(audio).decode("ascii"),  # ხმა base64-ით
-            "mime_type": mime_type,  # ფორმატი
+        frame = rtc.combine_audio_frames(buffer)
+        if frame.duration < MIN_SPEECH_SECONDS:
+            return _text_event("")
+        if self.on_audio:
+            self.on_audio(frame)
+        audio, mime_type = await asyncio.to_thread(compress_audio, frame)
+        data = await self.app.post_json("/transcribe", {
+            "session_id": self.app.session_id,
+            "audio": base64.b64encode(audio).decode("ascii"),
+            "mime_type": mime_type,
         })
-        return _text_event(data.get("text", ""))  # ამოცნობილი ტექსტი
+        return _text_event(data.get("text", ""))
