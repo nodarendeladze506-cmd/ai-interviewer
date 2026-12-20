@@ -2,3 +2,4 @@ livekit-agents[silero,google]==1.9.3
 python-dotenv
 speechbrain
 praat-parselmouth
+transformers

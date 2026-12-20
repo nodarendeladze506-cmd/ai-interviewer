@@ -5,7 +5,7 @@ import asyncio
 from livekit import rtc
 from livekit.agents import AgentSession, ConversationItemAddedEvent, JobContext
 
-from . import prosody, voiceprint
+from . import emotion, prosody, voiceprint
 from .app_client import AppClient
 from .app_stt import AppSTT
 from .app_tts import AppTTS
@@ -34,7 +34,7 @@ class InterviewCall:
         ears.on_fail = self.on_ears_fail
         if voiceprint.enabled():
             ears.on_audio = self.on_audio
-            self.run(self.preload_voice_model())
+            self.run(self.preload_models())
         session.on("error", self.on_error)
         session.on("conversation_item_added", self.on_item)
 
@@ -75,6 +75,12 @@ class InterviewCall:
         await asyncio.sleep(2)
         self.ctx.shutdown("interview finished")
 
+    async def preload_models(self) -> None:
+        """Load the models one after another: loading two at once deadlocks the speechbrain import."""
+        await self.preload_voice_model()
+        if emotion.enabled():
+            await self.preload_emotion_model()
+
     async def preload_voice_model(self) -> None:
         """Load the ECAPA model in the background (the first run downloads it)."""
         try:
@@ -82,6 +88,26 @@ class InterviewCall:
         except Exception as exc:
             log_error("voice model", exc)
             voiceprint.disable()
+
+    async def preload_emotion_model(self) -> None:
+        """Load the emotion model in the background (research test only)."""
+        try:
+            await asyncio.to_thread(emotion.load_model)
+            print("[Agent] emotion test ON (terminal only)")
+        except Exception as exc:
+            log_error("emotion model", exc)
+            emotion.disable()
+
+    async def print_emotion(self, pcm) -> None:
+        """Research test: print the emotion of the answer in the terminal; nothing is saved."""
+        try:
+            scores = await asyncio.to_thread(emotion.classify, pcm)
+        except Exception as exc:
+            log_error("emotion", exc)
+            emotion.disable()
+            return
+        best = max(scores, key=scores.get)
+        print(f"[Agent] emotion (answer {self.voice_turn}): {best.upper()} {scores}")
 
     def on_audio(self, frame: rtc.AudioFrame) -> None:
         """STT handed us the candidate's answer: check the voice in the background."""
@@ -101,6 +127,8 @@ class InterviewCall:
             sound = await self.measure(pcm)
             self.voice_turn += 1
             extra = f"pitch {sound['pitch']} Hz, {sound['db']} dB"
+            if emotion.enabled():
+                await self.print_emotion(pcm)
             if self.voice_ref is None:
                 self.voice_ref = vector
                 print(f"[Agent] voiceprint saved (answer {self.voice_turn}), {extra}")

@@ -30,3 +30,4 @@ AGENT_METRICS = {"llm_node_ttft": "lk_ttft", "tts_node_ttfb": "lk_tts", "e2e_lat
 VOICEPRINT = (os.getenv("VOICEPRINT") or "on").strip().lower() == "on"
 VOICE_THRESHOLD = float(os.getenv("VOICE_THRESHOLD") or "0.50")
 VOICE_MIN_SECONDS = 2.0
+EMOTION_TEST = (os.getenv("EMOTION_TEST") or "off").strip().lower() == "on"
