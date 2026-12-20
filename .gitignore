@@ -9,4 +9,5 @@ agent_errors.log
 agent.log
 *.m4a
 *.wav
-models/wav2vec2_checkpoints/
+models/
+wav2vec2_checkpoints/
