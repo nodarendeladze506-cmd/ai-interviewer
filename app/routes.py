@@ -6,7 +6,7 @@ from app.auth import require_admin
 from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY
 from app.cv import extract_cv_text
 from app.interview import ask, evaluate_live, new_session, reply_live, sessions, start_session
-from app.live import LIVE_RULES, create_token, live_enabled, require_agent
+from app.live import LIVE_RULES, candidate_identity, create_token, live_enabled, require_agent
 from app.metrics import record, record_wer, summary
 from app.schemas import (
     ChatRequest,
@@ -85,14 +85,18 @@ def live_start(req: StartRequest):
         raise HTTPException(status_code=400, detail="ვაკანსიის ტექსტი ძალიან მოკლეა.")
     cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
     session_id, _ = new_session(vacancy, req.mode, cv_text, live=True)
-    token = create_token(room=session_id, identity=f"candidate-{session_id[:8]}")
+    token = create_token(room=session_id, identity=candidate_identity(session_id))
     return LiveStartResponse(session_id=session_id, url=LIVEKIT_URL, token=token)
 
 
 @router.get("/live/agent/session/{session_id}", dependencies=[Depends(require_agent)])
 def live_agent_session(session_id: str):
     session = get_session(session_id)
-    return {"instruction": session["instruction"] + LIVE_RULES, "finished": session["finished"]}
+    return {
+        "instruction": session["instruction"] + LIVE_RULES,
+        "finished": session["finished"],
+        "candidate_identity": candidate_identity(session_id),
+    }
 
 
 @router.post("/live/agent/reply", response_model=LiveReplyResponse, dependencies=[Depends(require_agent)])

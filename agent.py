@@ -4,7 +4,7 @@ Run next to the web app (second terminal):  python agent.py dev
 The parts live in voice_agent/; this file only wires them together.
 """
 
-from livekit.agents import AgentServer, AgentSession, JobContext, JobProcess, cli
+from livekit.agents import AgentServer, AgentSession, AutoSubscribe, JobContext, JobProcess, cli, room_io
 from livekit.plugins import silero
 
 from voice_agent.app_client import AppClient
@@ -53,7 +53,13 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     agent = Interviewer(info["instruction"])
     InterviewCall(ctx, app, session, agent, voice, ears)
-    await session.start(agent=agent, room=ctx.room, record=False)
+    await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
+    await session.start(
+        agent=agent,
+        room=ctx.room,
+        record=False,
+        room_options=room_io.RoomOptions(participant_identity=info["candidate_identity"]),
+    )
 
 
 if __name__ == "__main__":

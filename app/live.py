@@ -26,16 +26,27 @@ def live_enabled() -> bool:
     return bool(LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET)
 
 
+def candidate_identity(session_id: str) -> str:
+    """The candidate's LiveKit identity; the agent listens only to this participant."""
+    return f"candidate-{session_id[:8]}"
+
+
 def create_token(room: str, identity: str) -> str:
-    """Token that lets the browser join one room and asks LiveKit to send our agent there."""
+    """Token that lets the browser join one room, publish only mic and camera, and asks LiveKit to send our agent there."""
     from livekit import api
 
+    grants = api.VideoGrants(
+        room_join=True,
+        room=room,
+        can_publish_sources=["microphone", "camera"],
+        can_publish_data=False,
+    )
     return (
         api.AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
         .with_identity(identity)
         .with_name("კანდიდატი")
         .with_ttl(timedelta(hours=1))
-        .with_grants(api.VideoGrants(room_join=True, room=room))
+        .with_grants(grants)
         .with_room_config(api.RoomConfiguration(agents=[api.RoomAgentDispatch(agent_name=AGENT_NAME)]))
         .to_jwt()
     )

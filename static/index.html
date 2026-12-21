@@ -97,6 +97,11 @@
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
   #hangupBtn { background: #d93025; }
   #hangupBtn:hover:not(:disabled) { background: #b3261e; }
+  .video-consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .video-consent input { margin-top: 3px; }
+  #selfView { position: fixed; top: 16px; right: 16px; width: 180px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; transform: scaleX(-1); background: #000; box-shadow: 0 4px 16px rgba(0,0,0,.25); z-index: 50; }
+  .live-actions { display: flex; gap: 10px; }
+  #camBtn { background: #5f6368; }
   .cv-box {
     margin-top: 16px; border: 2px dashed var(--border); border-radius: 12px; padding: 12px 14px;
     display: flex; align-items: center; gap: 10px; cursor: pointer; transition: border-color .15s, background .15s;
@@ -250,6 +255,10 @@
         </label>
       </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
+      <label class="video-consent">
+        <input type="checkbox" id="videoConsent">
+        <span>📷 ცოცხალ ზარში კამერის ჩართვა (არასავალდებულო). ვიდეო არ ჩაიწერება, AI მას ვერ ხედავს და ქულაზე არ მოქმედებს.</span>
+      </label>
       <button type="button" id="liveBtn" class="hidden" title="LiveKit: ბუნებრივი საუბარი, AI-ს შეწყვეტინებაც შეგიძლიათ">📞 ცოცხალი ზარი (LiveKit)</button>
       <button type="button" class="link-btn search-link" id="searchBtn">🔍 HR: ამ ვაკანსიისთვის შესაბამისი კანდიდატების ძებნა</button>
     </div>
@@ -264,9 +273,13 @@
     <p class="mic-hint" id="micHint">🎤 დააჭირეთ მიკროფონს, ისაუბრეთ და პასუხის დასრულებისას ისევ დააჭირეთ.</p>
   </footer>
 
+  <video id="selfView" class="hidden" autoplay muted playsinline></video>
   <footer id="liveBar" class="hidden center">
     <div class="live-state" id="liveState"><span class="live-dot"></span><span id="liveText">ზარი მიმდინარეობს</span></div>
-    <button type="button" id="hangupBtn">📵 ზარის დასრულება</button>
+    <div class="live-actions">
+      <button type="button" id="camBtn" class="hidden">📷 კამერის გამორთვა</button>
+      <button type="button" id="hangupBtn">📵 ზარის დასრულება</button>
+    </div>
   </footer>
 
   <footer id="restartBar" class="hidden center">
@@ -579,6 +592,36 @@
   const END_MARK = /\[\[[A-Z_]*\]?\]?/g;
   let room = null;
   let liveDone = false;
+  let camOn = false;
+
+  function cameraError(err) {
+    const F = window.LivekitClient.MediaDeviceFailure;
+    const kind = F.getFailure(err);
+    if (kind === F.PermissionDenied) return "კამერაზე წვდომა არ არის. ზარი ხმით გრძელდება.";
+    if (kind === F.NotFound) return "კამერა ვერ მოიძებნა. ზარი ხმით გრძელდება.";
+    if (kind === F.DeviceInUse) return "კამერა სხვა პროგრამას უჭირავს (Teams, Zoom, Camera). ზარი ხმით გრძელდება.";
+    return "კამერა ვერ ჩაირთო. ზარი ხმით გრძელდება.";
+  }
+
+  function showCamState() {
+    $("selfView").classList.toggle("hidden", !camOn);
+    $("camBtn").textContent = camOn ? "📷 კამერის გამორთვა" : "📷 კამერის ჩართვა";
+  }
+
+  async function setCamera(on) {
+    if (!room) return;
+    $("camBtn").disabled = true;
+    try {
+      const pub = await room.localParticipant.setCameraEnabled(on);
+      if (on && pub?.track) pub.track.attach($("selfView"));
+      camOn = on;
+    } catch (err) {
+      camOn = false;
+      addMessage(cameraError(err), "error");
+    }
+    $("camBtn").disabled = false;
+    showCamState();
+  }
   const liveBubbles = new Map();
 
   function loadLiveKit() {
@@ -620,6 +663,10 @@
     room = null;
     r.disconnect().catch(() => {});
     document.querySelectorAll("audio[data-lk]").forEach((el) => el.remove());
+    camOn = false;
+    $("selfView").srcObject = null;
+    $("camBtn").classList.add("hidden");
+    showCamState();
   }
 
   function endLive(message) {
@@ -635,6 +682,7 @@
     if (busy) return;
     const setup = await readSetup();
     if (!setup) return;
+    const wantVideo = $("videoConsent").checked;
     stopSpeaking();
     messagesEl.innerHTML = "";
     liveBubbles.clear();
@@ -649,7 +697,11 @@
       const data = await api("/live/start", setup);
       sessionId = data.session_id;
       const LK = window.LivekitClient;
-      room = new LK.Room({ adaptiveStream: true, dynacast: true });
+      room = new LK.Room({
+        adaptiveStream: true,
+        dynacast: true,
+        videoCaptureDefaults: { resolution: LK.VideoPresets.h360.resolution },
+      });
 
       room.on(LK.RoomEvent.TrackSubscribed, (track) => {
         if (track.kind !== "audio") return;
@@ -665,7 +717,8 @@
         else if (speakers.some((p) => p.identity === me)) setLiveText("გისმენთ... 🎙️");
         else setLiveText("ზარი მიმდინარეობს — ილაპარაკეთ ჩვეულებრივ");
       });
-      room.on(LK.RoomEvent.ParticipantConnected, () => {
+      room.on(LK.RoomEvent.ParticipantConnected, (participant) => {
+        if (!participant.isAgent) return;
         hideTyping();
         setLiveText("AI შემოუერთდა ზარს");
       });
@@ -716,6 +769,8 @@
       setLiveText("AI-ს ველოდებით... (აგენტი: python agent.py dev)");
       busy = false;
       $("status").textContent = "📞 ცოცხალი ზარი";
+      $("camBtn").classList.toggle("hidden", !wantVideo);
+      if (wantVideo) await setCamera(true);
     } catch (err) {
       hideTyping();
       const msg = err.name === "NotAllowedError" ? "მიკროფონზე წვდომა არ არის. დაუშვით ბრაუზერში." : err.message;
@@ -728,6 +783,7 @@
   }).catch(() => {});
 
   $("liveBtn").addEventListener("click", startLive);
+  $("camBtn").addEventListener("click", () => setCamera(!camOn));
   $("hangupBtn").addEventListener("click", () => {
     if (liveDone) return;
     endLive("ზარი შეწყვიტეთ. შეფასება მხოლოდ სრული გასაუბრების შემდეგ მზადდება.");
