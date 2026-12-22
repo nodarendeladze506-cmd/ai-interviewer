@@ -67,18 +67,25 @@ uvicorn main:app --reload
 
 მიკროფონი მუშაობს მხოლოდ HTTPS-ზე ან `localhost`-ზე. TTS მოდელები და ხმა იცვლება `app/config.py`-ში (`TTS_MODELS`, `TTS_VOICE`).
 
-## 🔒 HR-ის დაცვა
+## 🔒 HR-ის დაცვა (Supabase Auth)
 
-კანდიდატების სია, ძებნა (`/candidates`, `/candidates/search`) და WER ტესტი (`/metrics/wer`) დაცულია პაროლით.
-`.env`-ში (და Render-ის Environment-ში) დაამატეთ:
+კანდიდატების სია, ძებნა (`/candidates`, `/candidates/search`), ხმის შემოწმება (`/metrics/voice`) და WER ტესტი (`/metrics/wer`)
+მხოლოდ HR-ისთვისაა. HR შედის ელფოსტით და პაროლით Supabase Auth-ში; ბრაუზერი იღებს JWT-ს და აგზავნის header-ში
+`Authorization: Bearer ...`. სერვერი ტოკენს ამოწმებს Supabase-ის საჯარო გასაღებით (JWKS): ხელმოწერა, ვადა, `aud`, `iss`
+და როლი `app_metadata.role = "hr"`. ტოკენის გარეშე `401`, სხვა როლით `403`.
+
+`.env`-ში (და Render-ის Environment-ში):
 
 ```
-ADMIN_PASSWORD=თქვენი_პაროლი
+SUPABASE_URL=https://<project>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
 
-ბრაუზერი პაროლს ერთხელ კითხულობს და ჩანართის დახურვამდე იმახსოვრებს. სერვერი ამოწმებს header-ს
-`X-Admin-Password` (FastAPI `Depends`, `secrets.compare_digest`); არასწორზე აბრუნებს `401`-ს.
-კანდიდატისთვის გასაუბრება პაროლის გარეშე მუშაობს.
+HR-ის ანგარიში იქმნება Supabase-ში (Authentication → Users → Add user), როლი კი SQL-ით:
+
+```sql
+update auth.users set raw_app_meta_data = raw_app_meta_data || '{"role":"hr"}'::jsonb where email = 'hr@example.com';
+```
 
 ## 📞 ცოცხალი ზარი (LiveKit)
 

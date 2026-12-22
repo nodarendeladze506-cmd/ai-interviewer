@@ -5,7 +5,7 @@ import threading
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app.auth import require_admin
+from app.auth import require_hr
 from app.config import VOICE_THRESHOLD
 from app.db import connect, db_enabled, to_vector
 from app.live import require_agent
@@ -79,7 +79,7 @@ def save_voiceprint(body: VoiceprintRequest) -> dict:
     return {"saved": True}
 
 
-@router.get("/metrics/voice", dependencies=[Depends(require_admin)])
+@router.get("/metrics/voice", dependencies=[Depends(require_hr)])
 def voice_metrics() -> dict:
     """The voice check of the last calls, grouped by session (HR only)."""
     if not db_enabled():

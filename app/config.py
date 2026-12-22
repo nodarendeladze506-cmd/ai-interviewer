@@ -12,13 +12,6 @@ API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
 if not API_KEY or API_KEY == "...":
     raise RuntimeError("GEMINI_API_KEY ვერ მოიძებნა. შექმენით .env ფაილი (იხ. .env.example).")
 
-ADMIN_PASSWORD = (os.getenv("ADMIN_PASSWORD") or "").strip()
-if ADMIN_PASSWORD == "...":
-    ADMIN_PASSWORD = ""
-if not ADMIN_PASSWORD:
-    print("[Config] ADMIN_PASSWORD არ არის დაყენებული: კანდიდატების ძებნა და WER ტესტი დაბლოკილია.")
-
-
 def _env(name: str) -> str:
     value = (os.getenv(name) or "").strip()
     return "" if value == "..." else value
@@ -29,6 +22,10 @@ LIVEKIT_API_KEY = _env("LIVEKIT_API_KEY")
 LIVEKIT_API_SECRET = _env("LIVEKIT_API_SECRET")
 DATABASE_URL = _env("DATABASE_URL")
 VOICE_THRESHOLD = float(_env("VOICE_THRESHOLD") or "0.50")
+SUPABASE_URL = _env("SUPABASE_URL").rstrip("/")
+SUPABASE_PUBLISHABLE_KEY = _env("SUPABASE_PUBLISHABLE_KEY")
+if not (SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY):
+    print("[Config] SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY არ არის დაყენებული: HR-ის ფუნქციები დაბლოკილია.")
 
 MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"

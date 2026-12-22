@@ -1,10 +1,10 @@
-"""API routes: /sample-vacancy, /start, /chat, /transcribe, /speak, /candidates, /candidates/search, /metrics, /live."""
+"""API routes: /sample-vacancy, /auth/config, /start, /chat, /transcribe, /speak, /candidates, /candidates/search, /metrics, /live."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 
-from app.auth import require_admin
+from app.auth import require_hr
 from app.consents import record_consents
-from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY
+from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL
 from app.cv import extract_cv_text
 from app.interview import ask, evaluate_live, new_session, reply_live, sessions, start_session
 from app.live import LIVE_RULES, candidate_identity, create_token, live_enabled, require_agent
@@ -71,6 +71,12 @@ def start(req: StartRequest):
     cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
     session_id, reply = start_session(vacancy, req.mode, cv_text)
     return StartResponse(session_id=session_id, reply=reply)
+
+
+@router.get("/auth/config")
+def auth_config():
+    """Public Supabase settings for the HR sign-in in the browser (the publishable key is meant to be public)."""
+    return {"enabled": bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY), "url": SUPABASE_URL, "key": SUPABASE_PUBLISHABLE_KEY}
 
 
 @router.get("/live/status")
@@ -165,12 +171,12 @@ def speak(req: SpeakRequest):
     return Response(content=synthesize(text), media_type="audio/wav")
 
 
-@router.get("/candidates", dependencies=[Depends(require_admin)])
+@router.get("/candidates", dependencies=[Depends(require_hr)])
 def candidates():
     return {"storage": storage_name(), "candidates": list_candidates()}
 
 
-@router.post("/candidates/search", response_model=SearchResponse, dependencies=[Depends(require_admin)])
+@router.post("/candidates/search", response_model=SearchResponse, dependencies=[Depends(require_hr)])
 def search(req: SearchRequest):
     vacancy = req.vacancy.strip()
     hits = search_candidates(vacancy, req.top_k, req.mode)
@@ -189,7 +195,7 @@ def metrics_e2e(req: E2ERequest):
     return {"ok": True}
 
 
-@router.post("/metrics/wer", response_model=WerResponse, dependencies=[Depends(require_admin)])
+@router.post("/metrics/wer", response_model=WerResponse, dependencies=[Depends(require_hr)])
 def metrics_wer(req: WerRequest):
     check_audio(req.audio, req.mime_type)
     hypothesis = transcribe(req.audio, req.mime_type)

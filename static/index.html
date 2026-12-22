@@ -208,6 +208,9 @@
   dialog.admin-dialog h3 { margin: 0 0 6px; font-size: 17px; }
   dialog.admin-dialog p { margin: 0 0 14px; color: #6b7080; font-size: 14px; }
   dialog.admin-dialog input { width: 100%; font: inherit; font-size: 15px; border: 1px solid #e4e6ee; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+  dialog.admin-dialog form { display: block; }
+  dialog.admin-dialog .login-error { color: #c62828; font-size: 13px; margin: -6px 0 12px; }
+  dialog.admin-dialog .login-error:empty { display: none; }
   dialog.admin-dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
   dialog.admin-dialog .cancel { background: #f1f2f7; color: #1d2130; }
 </style>
@@ -265,6 +268,7 @@
       </label>
       <button type="button" id="liveBtn" class="hidden" title="LiveKit: ბუნებრივი საუბარი, AI-ს შეწყვეტინებაც შეგიძლიათ">📞 ცოცხალი ზარი (LiveKit)</button>
       <button type="button" class="link-btn search-link" id="searchBtn">🔍 HR: ამ ვაკანსიისთვის შესაბამისი კანდიდატების ძებნა</button>
+      <button type="button" class="link-btn search-link hidden" id="logoutBtn">🚪 HR: გასვლა</button>
     </div>
   </div>
 
@@ -294,8 +298,10 @@
 <dialog class="admin-dialog" id="adminDialog">
   <form method="dialog">
     <h3>🔒 HR-ის შესვლა</h3>
-    <p>ეს ფუნქცია მხოლოდ HR-ისთვისაა. შეიყვანეთ ადმინის პაროლი.</p>
+    <p>ეს ფუნქცია მხოლოდ HR-ისთვისაა. შედით HR-ის ანგარიშით.</p>
+    <input type="email" id="adminEmail" autocomplete="username" placeholder="ელფოსტა">
     <input type="password" id="adminPassword" autocomplete="current-password" placeholder="პაროლი">
+    <p class="login-error" id="adminError"></p>
     <div class="row">
       <button value="cancel" class="cancel" formnovalidate>გაუქმება</button>
       <button value="ok" id="adminOk">შესვლა</button>
@@ -303,6 +309,7 @@
   </form>
 </dialog>
 
+<script src="/static/hr-auth.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const messagesEl = $("messages");
@@ -525,30 +532,6 @@
   }
 
   // ---------- HR: candidate search (vector DB + RAG) ----------
-  function getAdminPassword() {
-    const saved = sessionStorage.getItem("adminPw");
-    if (saved) return Promise.resolve(saved);
-    const dialog = $("adminDialog");
-    $("adminPassword").value = "";
-    return new Promise((resolve) => {
-      dialog.onclose = () => {
-        const pw = $("adminPassword").value.trim();
-        if (dialog.returnValue === "ok" && pw) {
-          sessionStorage.setItem("adminPw", pw);
-          resolve(pw);
-        } else {
-          resolve(null);
-        }
-      };
-      dialog.showModal();
-      $("adminPassword").focus();
-    });
-  }
-
-  function adminHeaders(pw) {
-    return { "X-Admin-Password": encodeURIComponent(pw) };
-  }
-
   async function searchCandidates() {
     if (busy) return;
     const vacancy = $("vacancy").value.trim();
@@ -557,8 +540,14 @@
       $("vacancy").focus();
       return;
     }
-    const pw = await getAdminPassword();
-    if (!pw) return;
+    let auth;
+    try {
+      auth = await HrAuth.headers(true);
+    } catch (err) {
+      showHint(err.message);
+      return;
+    }
+    if (!auth) return;
     stopSpeaking();
     messagesEl.innerHTML = "";
     $("position").textContent = "კანდიდატების ძებნა · " + positionTitle(vacancy);
@@ -566,7 +555,7 @@
     $("status").textContent = "ეძებს...";
     showTyping();
     try {
-      const data = await api("/candidates/search", { vacancy, top_k: 5 }, adminHeaders(pw));
+      const data = await api("/candidates/search", { vacancy, top_k: 5 }, auth);
       hideTyping();
       const div = document.createElement("div");
       div.className = "evaluation";
@@ -583,7 +572,7 @@
       messagesEl.appendChild(div);
       scrollDown();
     } catch (err) {
-      if (err.status === 401) sessionStorage.removeItem("adminPw");
+      if (err.status === 401 || err.status === 403) HrAuth.signOut();
       hideTyping();
       addMessage(err.message, "error");
     } finally {
@@ -794,6 +783,7 @@
     endLive("ზარი შეწყვიტეთ. შეფასება მხოლოდ სრული გასაუბრების შემდეგ მზადდება.");
   });
   $("searchBtn").addEventListener("click", searchCandidates);
+  HrAuth.bindLogout("logoutBtn");
   $("startBtn").addEventListener("click", startInterview);
   $("restartBtn").addEventListener("click", showSetup);
 

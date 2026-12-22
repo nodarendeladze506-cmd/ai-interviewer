@@ -1,17 +1,49 @@
-"""Admin (HR) protection: endpoints with candidate data need the admin password."""
+"""HR protection with Supabase Auth: the browser signs in at Supabase and sends its JWT; we check it with Supabase's public keys (JWKS)."""
 
-import secrets
-from urllib.parse import unquote
+from functools import lru_cache
 
+import jwt
 from fastapi import Header, HTTPException
 
-from app.config import ADMIN_PASSWORD
+from app.config import SUPABASE_URL
+
+HR_ROLE = "hr"
+ALGORITHMS = ["ES256", "RS256"]
 
 
-def require_admin(x_admin_password: str = Header(default="")) -> None:
-    """FastAPI dependency (like a NestJS Guard): 401 unless the X-Admin-Password header is correct."""
-    if not ADMIN_PASSWORD:
-        raise HTTPException(status_code=503, detail="ადმინის პაროლი არ არის დაყენებული (ADMIN_PASSWORD .env-ში).")
-    given = unquote(x_admin_password).encode("utf-8")
-    if not given or not secrets.compare_digest(given, ADMIN_PASSWORD.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="არასწორი ადმინის პაროლი.")
+@lru_cache(maxsize=1)
+def jwks_client() -> jwt.PyJWKClient:
+    """Downloads Supabase's public keys once and keeps them for an hour."""
+    return jwt.PyJWKClient(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json", cache_keys=True, lifespan=3600)
+
+
+def verify_token(token: str) -> dict:
+    """Signature (Supabase public key), expiry, audience and issuer; returns the token's claims."""
+    key = jwks_client().get_signing_key_from_jwt(token)
+    return jwt.decode(
+        token,
+        key.key,
+        algorithms=ALGORITHMS,
+        audience="authenticated",
+        issuer=f"{SUPABASE_URL}/auth/v1",
+    )
+
+
+def require_hr(authorization: str = Header(default="")) -> dict:
+    """FastAPI dependency (like a NestJS JwtAuthGuard + RolesGuard): 401 without a valid token, 403 unless the role is hr."""
+    if not SUPABASE_URL:
+        raise HTTPException(status_code=503, detail="HR-ის შესვლა არ არის დაყენებული (SUPABASE_URL .env-ში).")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="შედით HR-ის ანგარიშით.")
+    try:
+        claims = verify_token(token)
+    except jwt.PyJWKClientConnectionError:
+        raise HTTPException(status_code=503, detail="Supabase-თან კავშირი ვერ მოხერხდა. სცადეთ თავიდან.")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="სესიას ვადა გაუვიდა. შედით თავიდან.")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="არასწორი სესია. შედით თავიდან.")
+    if (claims.get("app_metadata") or {}).get("role") != HR_ROLE:
+        raise HTTPException(status_code=403, detail="ამ ანგარიშს HR-ის უფლება არ აქვს.")
+    return claims
