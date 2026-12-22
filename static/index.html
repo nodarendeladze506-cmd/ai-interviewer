@@ -96,6 +96,37 @@
   .live-state.ai .live-dot { background: var(--accent); }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
   #hangupBtn { background: #d93025; }
+  .bot-bar { display: flex; justify-content: center; padding: 10px 0 0; border-top: 1px solid var(--border); }
+  .bot-bar + footer, .bot-bar ~ #liveBar { border-top: 0; }
+  .ai-bot { --level: 0; width: 112px; height: 130px; }
+  @media (max-height: 720px) { .ai-bot { width: 78px; height: 90px; } }
+  .ai-bot svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px calc(6px + var(--level) * 18px) rgba(56, 189, 248, .55)); transition: opacity .4s, filter .1s linear; }
+  .ai-bot .float { animation: bot-float 3.2s ease-in-out infinite; }
+  .ai-bot .head { transform-box: fill-box; transform-origin: 50% 90%; }
+  .ai-bot .eye { transform-box: fill-box; transform-origin: center; animation: bot-blink 4.5s infinite; }
+  .ai-bot .eyes { transition: transform .3s; }
+  .ai-bot .mouth { transform-box: fill-box; transform-origin: center; transform: scaleY(calc(.35 + var(--level) * 2.6)); transition: transform .06s linear; }
+  .ai-bot .chest { opacity: calc(.45 + var(--level) * 1.2); }
+  .ai-bot .dots { opacity: 0; transition: opacity .3s; }
+  .ai-bot .dots circle { animation: bot-dot 1.2s ease-in-out infinite; }
+  .ai-bot .dots circle:nth-child(2) { animation-delay: .2s; }
+  .ai-bot .dots circle:nth-child(3) { animation-delay: .4s; }
+  .ai-bot .arm-l { transform-box: fill-box; transform-origin: 90% 90%; }
+  .ai-bot.initializing svg, .ai-bot.idle svg { opacity: .55; }
+  .ai-bot.listening .head { animation: bot-tilt 3.5s ease-in-out infinite; }
+  .ai-bot.thinking .eyes { transform: translate(3px, -4px); }
+  .ai-bot.thinking .dots { opacity: 1; }
+  .ai-bot.wave .arm-l { animation: bot-wave .55s ease-in-out 4; }
+  .ai-bot.speaking.fake .mouth { animation: bot-talk .22s ease-in-out infinite alternate; }
+  @keyframes bot-talk { from { transform: scaleY(.5); } to { transform: scaleY(2.2); } }
+  @keyframes bot-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+  @keyframes bot-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+  @keyframes bot-tilt { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  @keyframes bot-dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+  @keyframes bot-wave { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(28deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .ai-bot * { animation: none !important; }
+  }
   #hangupBtn:hover:not(:disabled) { background: #b3261e; }
   .video-consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
   .video-consent input { margin-top: 3px; }
@@ -272,6 +303,37 @@
     </div>
   </div>
 
+  <div id="botBar" class="bot-bar hidden">
+      <div class="ai-bot initializing" id="aiBot" aria-label="AI ინტერვიუერი">
+      <svg viewBox="0 0 120 140" role="img">
+        <defs>
+          <linearGradient id="botShell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dbe4f3"/></linearGradient>
+          <linearGradient id="botScreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1e2a5a"/><stop offset="1" stop-color="#0b1233"/></linearGradient>
+        </defs>
+        <ellipse cx="60" cy="134" rx="26" ry="4" fill="#1e2a5a" opacity=".15"/>
+        <g class="float">
+          <g class="arm-l"><rect x="14" y="88" width="12" height="28" rx="6" fill="url(#botShell)" stroke="#c3cee3"/><circle cx="20" cy="86" r="6" fill="#3b82f6"/></g>
+          <rect x="94" y="90" width="12" height="26" rx="6" fill="url(#botShell)" stroke="#c3cee3"/>
+          <rect x="30" y="80" width="60" height="44" rx="18" fill="url(#botShell)" stroke="#c3cee3"/>
+          <text x="60" y="108" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="17" fill="#2563eb">AI</text>
+          <circle class="chest" cx="60" cy="117" r="3" fill="#38bdf8"/>
+          <g class="head">
+            <rect x="8" y="30" width="10" height="22" rx="5" fill="#3b82f6"/>
+            <rect x="102" y="30" width="10" height="22" rx="5" fill="#3b82f6"/>
+            <rect x="14" y="8" width="92" height="68" rx="30" fill="url(#botShell)" stroke="#c3cee3"/>
+            <rect x="24" y="19" width="72" height="46" rx="20" fill="url(#botScreen)"/>
+            <g class="eyes">
+              <rect class="eye" x="40" y="31" width="10" height="14" rx="5" fill="#5eead4"/>
+              <rect class="eye" x="70" y="31" width="10" height="14" rx="5" fill="#5eead4"/>
+            </g>
+            <ellipse class="mouth" cx="60" cy="54" rx="9" ry="3" fill="#5eead4"/>
+          </g>
+          <g class="dots" fill="#6366f1"><circle cx="96" cy="6" r="3"/><circle cx="105" cy="2" r="3"/><circle cx="114" cy="-2" r="3"/></g>
+        </g>
+      </svg>
+      </div>
+  </div>
+
   <footer id="inputBar" class="hidden">
     <form id="chatForm">
       <button type="button" class="icon-btn light" id="micBtn" title="ხმით პასუხი">🎤</button>
@@ -431,6 +493,7 @@
   function showSetup() {
     stopSpeaking();
     leaveRoom();
+    hideBot();
     $("liveBar").classList.add("hidden");
     sessionId = null;
     messagesEl.innerHTML = "";
@@ -472,6 +535,7 @@
     $("position").textContent = (mode === "intro" ? "გაცნობითი · " : "ტექნიკური · ") + positionTitle(vacancy);
     setBusy(true);
     showTyping();
+    showBot("thinking");
     try {
       if (cv) $("status").textContent = "CV-ს კითხულობს...";
       const data = await api("/start", { vacancy, mode, cv });
@@ -483,10 +547,12 @@
       input.focus();
     } catch (err) {
       hideTyping();
+      hideBot();
       addMessage(err.message, "error");
       $("restartBar").classList.remove("hidden");
     } finally {
       setBusy(false);
+      if (sessionId && !speaking && !audio && !ttsLoading) botRest();
     }
   }
 
@@ -499,6 +565,7 @@
     autoResize();
     setBusy(true);
     showTyping();
+    setOrbState("thinking");
     try {
       const data = await api("/chat", { session_id: sessionId, message: text });
       hideTyping();
@@ -523,6 +590,7 @@
     } finally {
       setBusy(false);
       if (sessionId) input.focus();
+      if (!speaking && !audio && !ttsLoading) botRest();
     }
   }
 
@@ -650,7 +718,74 @@
     return text;
   }
 
+  let orbAudio = null;
+
+  function setOrbState(state) {
+    const bot = $("aiBot");
+    const keep = ["wave", "fake"].filter((c) => bot.classList.contains(c));
+    bot.className = ["ai-bot", state || "idle", ...keep].join(" ");
+  }
+
+  function waveHello() {
+    const bot = $("aiBot");
+    bot.classList.add("wave");
+    setTimeout(() => bot.classList.remove("wave"), 2400);
+  }
+
+  function stopOrbLevel() {
+    if (!orbAudio) return;
+    cancelAnimationFrame(orbAudio.raf);
+    orbAudio.ctx.close().catch(() => {});
+    orbAudio = null;
+    $("aiBot").style.setProperty("--level", "0");
+  }
+
+  function showBot(state) {
+    $("botBar").classList.remove("hidden");
+    setOrbState(state);
+  }
+
+  function hideBot() {
+    stopOrbLevel();
+    $("botBar").classList.add("hidden");
+  }
+
+  function botRest() {
+    $("aiBot").classList.remove("fake");
+    setOrbState(sessionId ? "listening" : "idle");
+  }
+
+  function startOrbLevel(track) {
+    startStreamLevel(new MediaStream([track.mediaStreamTrack]));
+  }
+
+  function startStreamLevel(stream) {
+    stopOrbLevel();
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      let level = 0;
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let sum = 0;
+        for (const v of data) sum += ((v - 128) / 128) ** 2;
+        level = level * 0.7 + Math.min(1, Math.sqrt(sum / data.length) * 4) * 0.3;
+        $("aiBot").style.setProperty("--level", level.toFixed(3));
+        if (orbAudio) orbAudio.raf = requestAnimationFrame(tick);
+      };
+      orbAudio = { ctx, raf: requestAnimationFrame(tick) };
+      ctx.resume().catch(() => {});
+    } catch {
+      orbAudio = null;
+    }
+  }
+
   function leaveRoom() {
+    stopOrbLevel();
+    setOrbState("idle");
     if (!room) return;
     const r = room;
     room = null;
@@ -664,6 +799,7 @@
 
   function endLive(message) {
     leaveRoom();
+    hideBot();
     $("liveBar").classList.add("hidden");
     if (message) addMessage(message, "error");
     $("restartBar").classList.remove("hidden");
@@ -686,6 +822,7 @@
     setBusy(true);
     $("status").textContent = setup.cv ? "CV-ს კითხულობს..." : "უკავშირდება...";
     showTyping();
+    showBot("thinking");
     try {
       await loadLiveKit();
       const data = await api("/live/start", { ...setup, video_consent: wantVideo, voice_consent: wantVoiceCheck });
@@ -697,13 +834,25 @@
         videoCaptureDefaults: { resolution: LK.VideoPresets.h360.resolution },
       });
 
-      room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+      room.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
         if (track.kind !== "audio") return;
         const el = track.attach();
         el.dataset.lk = "1";
         document.body.appendChild(el);
+        if (participant.isAgent) startOrbLevel(track);
       });
-      room.on(LK.RoomEvent.TrackUnsubscribed, (track) => track.detach().forEach((el) => el.remove()));
+      room.on(LK.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+        track.detach().forEach((el) => el.remove());
+        if (track.kind === "audio" && participant.isAgent) stopOrbLevel();
+      });
+      room.on(LK.RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
+        const state = changed["lk.agent.state"];
+        if (!participant.isAgent || !state) return;
+        setOrbState(state);
+        if (liveDone) return;
+        if (state === "thinking") setLiveText("AI ფიქრობს... 💭");
+        if (state === "listening") setLiveText("გისმენთ... 🎙️");
+      });
       room.on(LK.RoomEvent.ActiveSpeakersChanged, (speakers) => {
         if (liveDone) return;
         const me = room?.localParticipant.identity;
@@ -714,6 +863,8 @@
       room.on(LK.RoomEvent.ParticipantConnected, (participant) => {
         if (!participant.isAgent) return;
         hideTyping();
+        setOrbState(participant.attributes["lk.agent.state"] || "initializing");
+        waveHello();
         setLiveText("AI შემოუერთდა ზარს");
       });
       room.on(LK.RoomEvent.Disconnected, () => {
@@ -760,6 +911,7 @@
       await room.localParticipant.setMicrophoneEnabled(true);
       await room.startAudio().catch(() => {});
       $("liveBar").classList.remove("hidden");
+      showBot("initializing");
       setLiveText("AI-ს ველოდებით... (აგენტი: python agent.py dev)");
       busy = false;
       $("status").textContent = "📞 ცოცხალი ზარი";
@@ -845,6 +997,7 @@
 
   // ---------- Voice output (TTS) ----------
   let audio = null;
+  let ttsLoading = false;
   let speakToken = 0;
 
   function updateVoiceBtn() {
@@ -870,8 +1023,26 @@
   function stopSpeaking() {
     speakToken++;
     if (audio) { audio.pause(); audio.src = ""; audio = null; }
+    if (speaking) {
+      stopOrbLevel();
+      botRest();
+    }
+    ttsLoading = false;
     speaking = false;
     setBusy(busy);
+  }
+
+  function botSpeak(el) {
+    setOrbState("speaking");
+    const capture = el.captureStream || el.mozCaptureStream;
+    let stream = null;
+    try { stream = capture ? capture.call(el) : null; } catch { stream = null; }
+    if (stream && stream.getAudioTracks().length) {
+      $("aiBot").classList.remove("fake");
+      startStreamLevel(stream);
+    } else {
+      $("aiBot").classList.add("fake");
+    }
   }
 
   async function speak(text) {
@@ -879,6 +1050,8 @@
     stopSpeaking();
     const sid = sessionId;
     const token = ++speakToken;
+    ttsLoading = true;
+    setOrbState("thinking");
     try {
       const res = await fetch("/speak", {
         method: "POST",
@@ -888,16 +1061,21 @@
       if (!res.ok) throw new Error(`TTS ${res.status}`);
       const blob = await res.blob();
       if (token !== speakToken || recorder || !voiceOn) return; // superseded
+      ttsLoading = false;
       audio = new Audio(URL.createObjectURL(blob));
-      audio.onended = () => { speaking = false; audio = null; setBusy(busy); };
+      audio.onended = () => { speaking = false; audio = null; stopOrbLevel(); botRest(); setBusy(busy); };
       speaking = true;
       setBusy(busy);
       await audio.play();
+      botSpeak(audio);
       reportE2E("e2e");
     } catch (err) {
       e2eStart = null;
       console.warn("TTS failed:", err);
+      if (token === speakToken) ttsLoading = false;
       speaking = false;
+      stopOrbLevel();
+      botRest();
       setBusy(busy);
       showHint("ხმის გენერაცია ვერ მოხერხდა — კითხვა წაიკითხეთ ეკრანზე.");
     }
@@ -947,6 +1125,7 @@
     $("status").textContent = "ისმენს... 🎙️";
     $("sendBtn").disabled = true;
     input.disabled = true;
+    setOrbState("listening");
   }
 
   async function stopRecording() {
@@ -975,6 +1154,7 @@
     setBusy(true);
     $("status").textContent = "ამოიცნობს...";
     showTyping();
+    setOrbState("thinking");
     let text = "";
     try {
       const data = await api("/transcribe", { session_id: sessionId, audio: await toBase64(wav), mime_type: "audio/wav" });
@@ -983,6 +1163,7 @@
       e2eStart = null;
       hideTyping();
       setBusy(false);
+      botRest();
       addMessage(err.message, "error");
       return;
     }
@@ -990,6 +1171,7 @@
     setBusy(false);
     if (!text) {
       e2eStart = null;
+      botRest();
       showHint("ხმა ვერ გავიგე — სცადეთ ხელახლა, ცოტა უფრო ხმამაღლა.");
       return;
     }
