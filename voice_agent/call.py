@@ -18,7 +18,7 @@ from .settings import AGENT_METRICS, END_MARKER, GREETING, USER_METRICS, VOICE_M
 class InterviewCall:
     """Connects the session events to our handlers."""
 
-    def __init__(self, ctx: JobContext, app: AppClient, session: AgentSession, agent: Interviewer, voice: AppTTS, ears: AppSTT):
+    def __init__(self, ctx: JobContext, app: AppClient, session: AgentSession, agent: Interviewer, voice: AppTTS, ears: AppSTT, voice_consent: bool = False):
         self.ctx = ctx
         self.app = app
         self.session = session
@@ -32,9 +32,11 @@ class InterviewCall:
         self.voice_lock = asyncio.Lock()
         voice.on_fail = self.on_voice_fail
         ears.on_fail = self.on_ears_fail
-        if voiceprint.enabled():
+        if voiceprint.enabled() and voice_consent:
             ears.on_audio = self.on_audio
             self.run(self.preload_models())
+        elif voiceprint.enabled():
+            print("[Agent] voice check OFF (no consent)")
         session.on("error", self.on_error)
         session.on("conversation_item_added", self.on_item)
 

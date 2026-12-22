@@ -52,7 +52,7 @@ async def entrypoint(ctx: JobContext) -> None:
         turn_handling={"turn_detection": "vad", "endpointing": {"min_delay": 0.8}},
     )
     agent = Interviewer(info["instruction"])
-    InterviewCall(ctx, app, session, agent, voice, ears)
+    InterviewCall(ctx, app, session, agent, voice, ears, voice_consent=info.get("voice_consent", False))
     await ctx.connect(auto_subscribe=AutoSubscribe.AUDIO_ONLY)
     await session.start(
         agent=agent,

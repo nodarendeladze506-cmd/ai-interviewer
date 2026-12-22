@@ -86,6 +86,13 @@ class SearchResponse(BaseModel):
     summary: str
 
 
+class LiveStartRequest(StartRequest):
+    """The live call also carries the candidate's consents (both off unless ticked)."""
+
+    video_consent: bool = False
+    voice_consent: bool = False
+
+
 class LiveStartResponse(BaseModel):
     session_id: str
     url: str

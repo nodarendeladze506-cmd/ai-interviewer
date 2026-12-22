@@ -259,6 +259,10 @@
         <input type="checkbox" id="videoConsent">
         <span>📷 ცოცხალ ზარში კამერის ჩართვა (არასავალდებულო). ვიდეო არ ჩაიწერება, AI მას ვერ ხედავს და ქულაზე არ მოქმედებს.</span>
       </label>
+      <label class="video-consent">
+        <input type="checkbox" id="voiceConsent">
+        <span>🎤 ხმის შემოწმება (არასავალდებულო): ვეთანხმები, რომ ჩემი ხმიდან გამოითვალოს ციფრული ნიმუში (embedding), რათა დადასტურდეს, რომ ყველა პასუხს ერთი ადამიანი იძლევა. ხმის ჩანაწერი არ ინახება, ინახება მხოლოდ ციფრები. ეს ქულაზე არ მოქმედებს.</span>
+      </label>
       <button type="button" id="liveBtn" class="hidden" title="LiveKit: ბუნებრივი საუბარი, AI-ს შეწყვეტინებაც შეგიძლიათ">📞 ცოცხალი ზარი (LiveKit)</button>
       <button type="button" class="link-btn search-link" id="searchBtn">🔍 HR: ამ ვაკანსიისთვის შესაბამისი კანდიდატების ძებნა</button>
     </div>
@@ -683,6 +687,7 @@
     const setup = await readSetup();
     if (!setup) return;
     const wantVideo = $("videoConsent").checked;
+    const wantVoiceCheck = $("voiceConsent").checked;
     stopSpeaking();
     messagesEl.innerHTML = "";
     liveBubbles.clear();
@@ -694,7 +699,7 @@
     showTyping();
     try {
       await loadLiveKit();
-      const data = await api("/live/start", setup);
+      const data = await api("/live/start", { ...setup, video_consent: wantVideo, voice_consent: wantVoiceCheck });
       sessionId = data.session_id;
       const LK = window.LivekitClient;
       room = new LK.Room({

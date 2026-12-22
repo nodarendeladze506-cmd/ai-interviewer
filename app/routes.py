@@ -3,6 +3,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 
 from app.auth import require_admin
+from app.consents import record_consents
 from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY
 from app.cv import extract_cv_text
 from app.interview import ask, evaluate_live, new_session, reply_live, sessions, start_session
@@ -17,6 +18,7 @@ from app.schemas import (
     LiveMetricsRequest,
     LiveReplyRequest,
     LiveReplyResponse,
+    LiveStartRequest,
     LiveStartResponse,
     SearchRequest,
     SearchResponse,
@@ -77,14 +79,16 @@ def live_status():
 
 
 @router.post("/live/start", response_model=LiveStartResponse)
-def live_start(req: StartRequest):
+def live_start(req: LiveStartRequest):
     if not live_enabled():
         raise HTTPException(status_code=503, detail="LiveKit არ არის დაყენებული (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET .env-ში).")
     vacancy = req.vacancy.strip()
     if len(vacancy) < 30:
         raise HTTPException(status_code=400, detail="ვაკანსიის ტექსტი ძალიან მოკლეა.")
     cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
-    session_id, _ = new_session(vacancy, req.mode, cv_text, live=True)
+    session_id, session = new_session(vacancy, req.mode, cv_text, live=True)
+    stored = record_consents(session_id, {"video": req.video_consent, "voice": req.voice_consent})
+    session["voice_consent"] = req.voice_consent and stored
     token = create_token(room=session_id, identity=candidate_identity(session_id))
     return LiveStartResponse(session_id=session_id, url=LIVEKIT_URL, token=token)
 
@@ -96,6 +100,7 @@ def live_agent_session(session_id: str):
         "instruction": session["instruction"] + LIVE_RULES,
         "finished": session["finished"],
         "candidate_identity": candidate_identity(session_id),
+        "voice_consent": session.get("voice_consent", False),
     }
 
 
