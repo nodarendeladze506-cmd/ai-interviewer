@@ -290,7 +290,7 @@
         </label>
       </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
-      <p class="focus-note">ℹ️ ინტერვიუს დროს გვერდიდან გასვლა (სხვა ჩანართი ან პროგრამა) ფიქსირდება და HR-ს ეჩვენება. ქულაზე ეს ავტომატურად არ მოქმედებს.</p>
+      <p class="focus-note">ℹ️ ინტერვიუს დროს გვერდიდან გასვლა (სხვა ჩანართი ან პროგრამა) ფიქსირდება და HR-ს ეჩვენება. პასუხის წერის ან ჩაწერის დროს გასვლისას დაუსრულებელი პასუხი წაიშლება. ქულაზე ეს ავტომატურად არ მოქმედებს.</p>
       <label class="video-consent">
         <input type="checkbox" id="videoConsent">
         <span>📷 ცოცხალ ზარში კამერის ჩართვა (არასავალდებულო). ვიდეო არ ჩაიწერება, AI მას ვერ ხედავს და ქულაზე არ მოქმედებს.</span>
@@ -369,6 +369,16 @@
     <div class="row">
       <button value="cancel" class="cancel" formnovalidate>გაუქმება</button>
       <button value="ok" id="adminOk">შესვლა</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="admin-dialog" id="leaveDialog">
+  <form method="dialog">
+    <h3>⚠️ რატომ გახვედით?</h3>
+    <p>ინტერვიუს დროს გვერდიდან გასვლა არ შეიძლება. თქვენი დაუსრულებელი პასუხი წაიშალა, გთხოვთ, თავიდან უპასუხოთ.</p>
+    <div class="row">
+      <button value="ok">გასაგებია</button>
     </div>
   </form>
 </dialog>
@@ -494,34 +504,76 @@
 
   const FOCUS_MIN_SECONDS = 2;
   let focusOn = false;
+  let focusAway = false;
   let focusAwaySince = null;
   let focusStats = { leaves: 0, seconds: 0, longest: 0 };
 
+  function aiThinking() {
+    return $("aiBot").classList.contains("thinking");
+  }
+
   function startFocus() {
     focusStats = { leaves: 0, seconds: 0, longest: 0 };
-    focusAwaySince = document.hidden || !document.hasFocus() ? Date.now() : null;
+    focusAway = document.hidden || !document.hasFocus();
+    focusAwaySince = focusAway && !aiThinking() ? Date.now() : null;
     focusOn = true;
   }
 
   function stopFocus() {
     focusOn = false;
+    focusAway = false;
     focusAwaySince = null;
   }
 
+  function focusThinkingChanged(thinking) {
+    if (focusOn && focusAway && !thinking && focusAwaySince === null) focusAwaySince = Date.now();
+  }
+
+  function dropUnsentAnswer() {
+    if ($("inputBar").classList.contains("hidden")) return false;
+    const hadRecording = discardRecording();
+    const hadText = input.value.trim() !== "";
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    return hadRecording || hadText;
+  }
+
+  function discardRecording() {
+    if (!recorder) return false;
+    const r = recorder;
+    recorder = null;
+    clearTimeout(r.timer);
+    r.processor.disconnect();
+    r.source.disconnect();
+    r.stream.getTracks().forEach((t) => t.stop());
+    r.ctx.close();
+    $("micBtn").classList.remove("recording");
+    $("micBtn").textContent = "🎤";
+    $("micBtn").title = "ხმით პასუხი";
+    input.disabled = false;
+    setBusy(false);
+    botRest();
+    return true;
+  }
+
   function pageLeft() {
-    if (!focusOn || focusAwaySince !== null) return;
-    focusAwaySince = Date.now();
+    if (!focusOn || focusAway) return;
+    focusAway = true;
+    if (!aiThinking()) focusAwaySince = Date.now();
   }
 
   function pageBack() {
-    if (!focusOn || focusAwaySince === null) return;
+    if (!focusOn || !focusAway) return;
+    focusAway = false;
+    if (focusAwaySince === null) return;
     const seconds = Math.round((Date.now() - focusAwaySince) / 1000);
     focusAwaySince = null;
     if (seconds < FOCUS_MIN_SECONDS || !sessionId) return;
     focusStats.leaves += 1;
     focusStats.seconds += seconds;
     focusStats.longest = Math.max(focusStats.longest, seconds);
-    showHint("⚠️ გთხოვთ, ინტერვიუს დროს ამ გვერდზე დარჩეთ. გასვლა ფიქსირდება.");
+    if (dropUnsentAnswer()) $("leaveDialog").showModal();
+    else showHint("⚠️ გთხოვთ, ინტერვიუს დროს ამ გვერდზე დარჩეთ. გასვლა ფიქსირდება.");
     fetch("/focus", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -669,7 +721,7 @@
     $("status").textContent = "ეძებს...";
     showTyping();
     try {
-      const data = await api("/candidates/search", { vacancy, top_k: 5 }, auth);
+      const data = await api("/candidates/search", { vacancy, top_k: 10 }, auth);
       hideTyping();
       const div = document.createElement("div");
       div.className = "evaluation";
@@ -773,6 +825,7 @@
     const bot = $("aiBot");
     const keep = ["wave", "fake"].filter((c) => bot.classList.contains(c));
     bot.className = ["ai-bot", state || "idle", ...keep].join(" ");
+    focusThinkingChanged(state === "thinking");
   }
 
   function waveHello() {
