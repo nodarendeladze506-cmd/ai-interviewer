@@ -131,6 +131,10 @@
   .focus-note { margin-top: 10px; font-size: 13px; color: var(--muted); }
   .video-consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 13px; color: var(--muted); cursor: pointer; }
   .video-consent input { margin-top: 3px; }
+  .account { margin: 12px 0; padding: 10px 12px; border: 1px dashed #d5d8e4; border-radius: 12px; font-size: 13px; color: var(--muted); }
+  .account b { color: var(--text, #1d2130); }
+  .account .link-btn { font-size: 13px; }
+  .account .video-consent { margin-top: 8px; }
   #selfView { position: fixed; top: 16px; right: 16px; width: 180px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; transform: scaleX(-1); background: #000; box-shadow: 0 4px 16px rgba(0,0,0,.25); z-index: 50; }
   .live-actions { display: flex; gap: 10px; }
   #camBtn { background: #5f6368; }
@@ -290,6 +294,19 @@
           <span>მოტივაცია, გამოცდილება, პიროვნული უნარები</span>
         </label>
       </div>
+      <div class="account" id="accountBox">
+        <div id="accountGuest">
+          👤 რეგისტრაცია არასავალდებულოა: დარეგისტრირდით, თუ გსურთ, რომ HR-მა დაგიკავშირდეთ. ან უბრალოდ დაიწყეთ ინტერვიუ.
+          <div><button type="button" class="link-btn" id="signUpBtn">რეგისტრაცია</button> · <button type="button" class="link-btn" id="signInBtn">შესვლა</button></div>
+        </div>
+        <div id="accountUser" class="hidden">
+          👤 შესული ხართ: <b id="accountName"></b> · <button type="button" class="link-btn" id="signOutBtn">გასვლა</button>
+          <label class="video-consent">
+            <input type="checkbox" id="contactConsent">
+            <span>✉️ ვეთანხმები, რომ ჩემი სახელი და ელფოსტა ინტერვიუსთან ერთად შეინახოს და HR-მა დამიკავშირდეს (არასავალდებულო). თუ არ მონიშნავთ, ინტერვიუ სახელის გარეშე შეინახება. ქულაზე არ მოქმედებს.</span>
+          </label>
+        </div>
+      </div>
       <button id="startBtn">ინტერვიუს დაწყება</button>
       <p class="focus-note">ℹ️ ინტერვიუს დროს გვერდიდან გასვლა (სხვა ჩანართი ან პროგრამა) ფიქსირდება და HR-ს ეჩვენება. პასუხის წერის ან ჩაწერის დროს გასვლისას დაუსრულებელი პასუხი წაიშლება. ქულაზე ეს ავტომატურად არ მოქმედებს.</p>
       <label class="video-consent">
@@ -370,6 +387,21 @@
     <div class="row">
       <button value="cancel" class="cancel" formnovalidate>გაუქმება</button>
       <button value="ok" id="adminOk">შესვლა</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="admin-dialog" id="accountDialog">
+  <form id="accountForm" novalidate>
+    <h3 id="accountTitle">👤 რეგისტრაცია</h3>
+    <p id="accountText">პაროლი ჩვენს სერვერზე არ ინახება: მას Supabase დაშიფრულად ინახავს.</p>
+    <input type="text" id="accountNameInput" autocomplete="name" placeholder="სახელი და გვარი" maxlength="80">
+    <input type="email" id="accountEmail" autocomplete="email" placeholder="ელფოსტა">
+    <input type="password" id="accountPassword" autocomplete="new-password" placeholder="პაროლი (მინიმუმ 6 სიმბოლო)">
+    <p class="login-error" id="accountError"></p>
+    <div class="row">
+      <button type="button" class="cancel" id="accountCancel">გაუქმება</button>
+      <button type="submit" id="accountOk">რეგისტრაცია</button>
     </div>
   </form>
 </dialog>
@@ -637,7 +669,7 @@
     showBot("thinking");
     try {
       if (cv) $("status").textContent = "CV-ს კითხულობს...";
-      const data = await api("/start", { vacancy, mode, cv });
+      const data = await api("/start", { vacancy, mode, cv, contact_consent: contactConsent() }, await candidateHeaders());
       sessionId = data.session_id;
       startFocus();
       hideTyping();
@@ -648,6 +680,7 @@
     } catch (err) {
       hideTyping();
       hideBot();
+      if (err.status === 401) HrAuth.signOut();
       addMessage(err.message, "error");
       $("restartBar").classList.remove("hidden");
     } finally {
@@ -735,9 +768,12 @@
         const left = c.focus_leaves > 0
           ? `<br><small>🚪 გვერდიდან გავიდა ${c.focus_leaves}-ჯერ · სულ ${c.focus_seconds} წმ · ყველაზე გრძელი ${c.focus_longest} წმ</small>`
           : "";
-        html += `<div class="cand"><div class="cand-top"><span>#${i + 1} ${escapeHtml(c.label)}</span>
+        const who = c.candidate_name || c.candidate_email
+          ? `<br><small>👤 ${escapeHtml(c.candidate_name || "სახელის გარეშე")}${c.candidate_email ? " · ✉️ " + escapeHtml(c.candidate_email) : ""}</small>`
+          : "";
+        html += `<div class="cand"><div class="cand-top"><span>#${i + 1} ${escapeHtml(c.candidate_name || c.label)}</span>
           <span>შესაბამისობა ${Math.round(c.similarity * 100)}%</span></div>
-          <small>ქულა: ${score} · ${type} · ${escapeHtml(c.vacancy)} · ${c.created_at.slice(0, 10)}</small>${left}</div>`;
+          <small>ქულა: ${score} · ${type} · ${escapeHtml(c.vacancy)} · ${c.created_at.slice(0, 10)}</small>${who}${left}</div>`;
       });
       if (data.summary) html += `<h3>🤖 AI-ს დასკვნა</h3>` + renderMarkdown(data.summary);
       div.innerHTML = html;
@@ -931,7 +967,7 @@
     showBot("thinking");
     try {
       await loadLiveKit();
-      const data = await api("/live/start", { ...setup, video_consent: wantVideo, voice_consent: wantVoiceCheck });
+      const data = await api("/live/start", { ...setup, video_consent: wantVideo, voice_consent: wantVoiceCheck, contact_consent: contactConsent() }, await candidateHeaders());
       sessionId = data.session_id;
       const LK = window.LivekitClient;
       room = new LK.Room({
@@ -1027,6 +1063,7 @@
       if (wantVideo) await setCamera(true);
     } catch (err) {
       hideTyping();
+      if (err.status === 401) HrAuth.signOut();
       const msg = err.name === "NotAllowedError" ? "მიკროფონზე წვდომა არ არის. დაუშვით ბრაუზერში." : err.message;
       endLive(msg);
     }
@@ -1044,6 +1081,106 @@
   });
   $("searchBtn").addEventListener("click", searchCandidates);
   HrAuth.bindLogout("logoutBtn");
+
+  let accountMode = "signup";
+  const accountGuestEl = $("accountGuest");
+  const accountUserEl = $("accountUser");
+  const contactConsentEl = $("contactConsent");
+  const accountNameEl = $("accountName");
+
+  function contactConsent() {
+    return !accountUserEl.classList.contains("hidden") && contactConsentEl.checked;
+  }
+
+  async function candidateHeaders() {
+    if (!HrAuth.hasSession()) return {};
+    try {
+      return (await HrAuth.headers(false)) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  async function currentUser() {
+    if (!HrAuth.hasSession()) return null;
+    try {
+      const client = await HrAuth.client();
+      const { data } = await client.auth.getSession();
+      return data.session ? data.session.user : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshAccount() {
+    const user = await currentUser();
+    accountGuestEl.classList.toggle("hidden", !!user);
+    accountUserEl.classList.toggle("hidden", !user);
+    if (!user) {
+      contactConsentEl.checked = false;
+      return;
+    }
+    const name = ((user.user_metadata || {}).name || "").trim();
+    accountNameEl.textContent = name ? `${name} (${user.email})` : user.email;
+  }
+
+  function accountErrorText(message) {
+    const m = (message || "").toLowerCase();
+    if (m.includes("invalid login credentials")) return "არასწორი ელფოსტა ან პაროლი.";
+    if (m.includes("already registered")) return "ეს ელფოსტა უკვე რეგისტრირებულია. დააჭირეთ „შესვლას“.";
+    if (m.includes("signups not allowed")) return "რეგისტრაცია ჯერ გამორთულია. სცადეთ მოგვიანებით.";
+    if (m.includes("password")) return "პაროლი მინიმუმ 6 სიმბოლო უნდა იყოს.";
+    if (m.includes("rate limit")) return "ძალიან ბევრი ცდა. სცადეთ რამდენიმე წუთში.";
+    if (m.includes("email")) return "შეამოწმეთ ელფოსტის მისამართი.";
+    return message || "შეცდომა. სცადეთ თავიდან.";
+  }
+
+  function openAccount(mode) {
+    accountMode = mode;
+    const signup = mode === "signup";
+    $("accountTitle").textContent = signup ? "👤 რეგისტრაცია" : "👤 შესვლა";
+    $("accountOk").textContent = signup ? "რეგისტრაცია" : "შესვლა";
+    $("accountNameInput").classList.toggle("hidden", !signup);
+    $("accountPassword").autocomplete = signup ? "new-password" : "current-password";
+    $("accountPassword").value = "";
+    $("accountError").textContent = "";
+    $("accountDialog").showModal();
+    (signup ? $("accountNameInput") : $("accountEmail")).focus();
+  }
+
+  $("accountForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("accountNameInput").value.trim();
+    const email = $("accountEmail").value.trim();
+    const password = $("accountPassword").value;
+    const signup = accountMode === "signup";
+    const fail = (text) => { $("accountError").textContent = text; };
+    if (signup && name.length < 2) return fail("შეიყვანეთ სახელი.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("შეამოწმეთ ელფოსტის მისამართი.");
+    if (password.length < 6) return fail("პაროლი მინიმუმ 6 სიმბოლო უნდა იყოს.");
+    $("accountOk").disabled = true;
+    try {
+      const client = await HrAuth.client();
+      const { data, error } = signup
+        ? await client.auth.signUp({ email, password, options: { data: { name } } })
+        : await client.auth.signInWithPassword({ email, password });
+      if (error) return fail(accountErrorText(error.message));
+      if (!data.session) return fail("ელფოსტაზე გამოგზავნილი ბმულით დაადასტურეთ რეგისტრაცია, მერე დააჭირეთ „შესვლას“.");
+      $("accountDialog").close();
+      HrAuth.refresh();
+    } catch (err) {
+      fail(err.message);
+    } finally {
+      $("accountOk").disabled = false;
+    }
+  });
+
+  $("accountCancel").addEventListener("click", () => $("accountDialog").close());
+  $("signUpBtn").addEventListener("click", () => openAccount("signup"));
+  $("signInBtn").addEventListener("click", () => openAccount("signin"));
+  $("signOutBtn").addEventListener("click", () => HrAuth.signOut());
+  window.addEventListener("authchange", refreshAccount);
+  refreshAccount();
   $("startBtn").addEventListener("click", startInterview);
   $("restartBtn").addEventListener("click", showSetup);
 

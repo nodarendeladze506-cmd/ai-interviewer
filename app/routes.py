@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 
-from app.auth import require_hr
+from app.auth import optional_user, require_hr
 from app.consents import record_consents
 from app.config import LIVEKIT_URL, MAX_AUDIO_BYTES, SAMPLE_VACANCY, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL
 from app.cv import extract_cv_text
@@ -51,6 +51,20 @@ def get_session(session_id: str) -> dict:
     return session
 
 
+def attach_candidate(session_id: str, session: dict, user: dict | None, consent: bool) -> None:
+    """Keep the signed-in candidate's name and e-mail with the interview, only if they agreed."""
+    if user is None:
+        return
+    stored = record_consents(session_id, {"contact": consent})
+    if consent and stored:
+        meta = user.get("user_metadata") or {}
+        session["candidate"] = {
+            "id": str(user.get("sub", "")),
+            "name": str(meta.get("name", "")).strip()[:80],
+            "email": str(user.get("email", "")).strip()[:120],
+        }
+
+
 def save_safely(session_id: str, session: dict, evaluation: str) -> None:
     """Save to Chroma; an error here must not break the interview."""
     try:
@@ -65,12 +79,13 @@ def sample_vacancy():
 
 
 @router.post("/start", response_model=StartResponse)
-def start(req: StartRequest):
+def start(req: StartRequest, user: dict | None = Depends(optional_user)):
     vacancy = req.vacancy.strip()
     if len(vacancy) < 30:
         raise HTTPException(status_code=400, detail="ვაკანსიის ტექსტი ძალიან მოკლეა.")
     cv_text = extract_cv_text(req.cv.name, req.cv.data) if req.cv else ""
     session_id, reply = start_session(vacancy, req.mode, cv_text)
+    attach_candidate(session_id, sessions[session_id], user, req.contact_consent)
     return StartResponse(session_id=session_id, reply=reply)
 
 
@@ -96,7 +111,7 @@ def live_status():
 
 
 @router.post("/live/start", response_model=LiveStartResponse)
-def live_start(req: LiveStartRequest):
+def live_start(req: LiveStartRequest, user: dict | None = Depends(optional_user)):
     if not live_enabled():
         raise HTTPException(status_code=503, detail="LiveKit არ არის დაყენებული (LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET .env-ში).")
     vacancy = req.vacancy.strip()
@@ -106,6 +121,7 @@ def live_start(req: LiveStartRequest):
     session_id, session = new_session(vacancy, req.mode, cv_text, live=True)
     stored = record_consents(session_id, {"video": req.video_consent, "voice": req.voice_consent})
     session["voice_consent"] = req.voice_consent and stored
+    attach_candidate(session_id, session, user, req.contact_consent)
     token = create_token(room=session_id, identity=candidate_identity(session_id))
     return LiveStartResponse(session_id=session_id, url=LIVEKIT_URL, token=token)
 

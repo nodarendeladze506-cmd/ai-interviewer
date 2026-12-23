@@ -14,6 +14,7 @@ class StartRequest(BaseModel):
     vacancy: str = Field(min_length=30, max_length=10000)
     mode: Literal["technical", "intro"] = "technical"
     cv: CvFile | None = None
+    contact_consent: bool = False
 
 
 class StartResponse(BaseModel):
@@ -91,6 +92,8 @@ class CandidateHit(BaseModel):
     focus_leaves: int = 0
     focus_seconds: int = 0
     focus_longest: int = 0
+    candidate_name: str = ""
+    candidate_email: str = ""
 
 
 class SearchResponse(BaseModel):

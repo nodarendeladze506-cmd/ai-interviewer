@@ -29,13 +29,8 @@ def verify_token(token: str) -> dict:
     )
 
 
-def require_hr(authorization: str = Header(default="")) -> dict:
-    """FastAPI dependency (like a NestJS JwtAuthGuard + RolesGuard): 401 without a valid token, 403 unless the role is hr."""
-    if not SUPABASE_URL:
-        raise HTTPException(status_code=503, detail="HR-ის შესვლა არ არის დაყენებული (SUPABASE_URL .env-ში).")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise HTTPException(status_code=401, detail="შედით HR-ის ანგარიშით.")
+def _claims(token: str) -> dict:
+    """Check a Supabase token and turn its errors into clear HTTP errors."""
     try:
         claims = verify_token(token)
     except jwt.PyJWKClientConnectionError:
@@ -44,6 +39,25 @@ def require_hr(authorization: str = Header(default="")) -> dict:
         raise HTTPException(status_code=401, detail="სესიას ვადა გაუვიდა. შედით თავიდან.")
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="არასწორი სესია. შედით თავიდან.")
+    return claims
+
+
+def optional_user(authorization: str = Header(default="")) -> dict | None:
+    """FastAPI dependency for the candidate: no token means a guest (None); a token must be valid."""
+    scheme, _, token = authorization.partition(" ")
+    if not SUPABASE_URL or scheme.lower() != "bearer" or not token:
+        return None
+    return _claims(token)
+
+
+def require_hr(authorization: str = Header(default="")) -> dict:
+    """FastAPI dependency (like a NestJS JwtAuthGuard + RolesGuard): 401 without a valid token, 403 unless the role is hr."""
+    if not SUPABASE_URL:
+        raise HTTPException(status_code=503, detail="HR-ის შესვლა არ არის დაყენებული (SUPABASE_URL .env-ში).")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="შედით HR-ის ანგარიშით.")
+    claims = _claims(token)
     if (claims.get("app_metadata") or {}).get("role") != HR_ROLE:
         raise HTTPException(status_code=403, detail="ამ ანგარიშს HR-ის უფლება არ აქვს.")
     return claims

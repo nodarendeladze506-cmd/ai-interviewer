@@ -37,6 +37,7 @@ window.HrAuth = (() => {
 
   function showLogout() {
     if (logoutBtn) logoutBtn.classList.toggle("hidden", !hasSession());
+    window.dispatchEvent(new Event("authchange"));
   }
 
   function askCredentials(message) {
@@ -93,5 +94,5 @@ window.HrAuth = (() => {
     showLogout();
   }
 
-  return { headers, signOut, hasSession, bindLogout };
+  return { headers, signOut, hasSession, bindLogout, client: getClient, refresh: showLogout };
 })();
