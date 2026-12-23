@@ -94,7 +94,12 @@ def save_interview(session_id: str, session: dict, evaluation: str) -> None:
         f"შეფასება:\n{evaluation}\n\n"
         f"კანდიდატის პასუხები:\n" + "\n".join(f"- {a}" for a in answers)
     )
+    focus = session.get("focus") or {}
+    leaves, away, longest = (int(focus.get(k, 0)) for k in ("leaves", "seconds", "longest"))
     metadata = {
+        "focus_leaves": leaves,
+        "focus_seconds": away,
+        "focus_longest": longest,
         "label": _first_line(cv_text, 60) if cv_text else "კანდიდატი (CV-ს გარეშე)",
         "vacancy": _first_line(session.get("vacancy", "")),
         "mode": session.get("mode", ""),
@@ -110,13 +115,17 @@ def save_interview(session_id: str, session: dict, evaluation: str) -> None:
         with connect() as conn:
             conn.execute(
                 """INSERT INTO interviews
-                   (id, label, vacancy, mode, score, has_cv, cv_text, transcript, evaluation, document, embedding)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
+                   (id, label, vacancy, mode, score, has_cv, cv_text, transcript, evaluation, document, embedding,
+                    focus_leaves, focus_seconds, focus_longest)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s, %s)
                    ON CONFLICT (id) DO UPDATE SET
                      evaluation = EXCLUDED.evaluation, score = EXCLUDED.score, transcript = EXCLUDED.transcript,
-                     document = EXCLUDED.document, embedding = EXCLUDED.embedding""",
+                     document = EXCLUDED.document, embedding = EXCLUDED.embedding,
+                     focus_leaves = EXCLUDED.focus_leaves, focus_seconds = EXCLUDED.focus_seconds,
+                     focus_longest = EXCLUDED.focus_longest""",
                 (session_id, metadata["label"], session.get("vacancy", ""), metadata["mode"], metadata["score"],
-                 metadata["has_cv"], cv_text, Jsonb(transcript), evaluation, document, to_vector(embedding)),
+                 metadata["has_cv"], cv_text, Jsonb(transcript), evaluation, document, to_vector(embedding),
+                 leaves, away, longest),
             )
             total = conn.execute("SELECT count(*) FROM interviews").fetchone()[0]
         print(f"[PostgreSQL] შენახულია: {session_id} (სულ {total})")
@@ -126,14 +135,16 @@ def save_interview(session_id: str, session: dict, evaluation: str) -> None:
     print(f"[Chroma] შენახულია: {session_id} (სულ {collection.count()})")
 
 
-META_COLUMNS = "id::text, label, mode, score, has_cv, created_at, vacancy"
+META_COLUMNS = "id::text, label, mode, score, has_cv, created_at, vacancy, focus_leaves, focus_seconds, focus_longest"
+META_COUNT = 10
 
 
 def _row_meta(row) -> dict:
-    cid, label, mode, score, has_cv, created_at, vacancy = row[:7]
+    cid, label, mode, score, has_cv, created_at, vacancy, leaves, away, longest = row[:META_COUNT]
     first = next((l.strip() for l in vacancy.splitlines() if len(l.strip()) > 2), "")[:80]
     return {"id": cid, "label": label, "vacancy": first, "mode": mode, "score": score, "has_cv": has_cv,
-            "created_at": created_at.astimezone(timezone.utc).isoformat(timespec="seconds")}
+            "created_at": created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            "focus_leaves": leaves, "focus_seconds": away, "focus_longest": longest}
 
 
 def list_candidates() -> list[dict]:
@@ -160,7 +171,7 @@ def search_candidates(vacancy: str, top_k: int = 5, mode: str | None = None) -> 
                     LIMIT %s""",
                 (query, mode, mode, query, top_k),
             ).fetchall()
-        return [{**_row_meta(r), "document": r[7], "similarity": round(float(r[8]), 3)} for r in rows]
+        return [{**_row_meta(r), "document": r[META_COUNT], "similarity": round(float(r[META_COUNT + 1]), 3)} for r in rows]
     collection = _chroma()
     total = collection.count()
     if total == 0:

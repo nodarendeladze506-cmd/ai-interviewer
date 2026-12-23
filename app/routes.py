@@ -13,6 +13,7 @@ from app.schemas import (
     ChatRequest,
     ChatResponse,
     E2ERequest,
+    FocusRequest,
     LiveFinishRequest,
     LiveFinishResponse,
     LiveMetricsRequest,
@@ -77,6 +78,16 @@ def start(req: StartRequest):
 def auth_config():
     """Public Supabase settings for the HR sign-in in the browser (the publishable key is meant to be public)."""
     return {"enabled": bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY), "url": SUPABASE_URL, "key": SUPABASE_PUBLISHABLE_KEY}
+
+
+@router.post("/focus")
+def focus(req: FocusRequest):
+    """Remember the latest page-leave counters; they are saved together with the interview."""
+    session = get_session(req.session_id)
+    if req.longest > req.seconds:
+        raise HTTPException(status_code=400, detail="არასწორი მონაცემები.")
+    session["focus"] = {"leaves": req.leaves, "seconds": req.seconds, "longest": req.longest}
+    return {"ok": True}
 
 
 @router.get("/live/status")

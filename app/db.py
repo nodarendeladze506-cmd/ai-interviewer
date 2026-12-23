@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS interviews (
 );
 CREATE INDEX IF NOT EXISTS interviews_embedding_idx
     ON interviews USING hnsw (embedding vector_cosine_ops);
+ALTER TABLE interviews ADD COLUMN IF NOT EXISTS focus_leaves INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interviews ADD COLUMN IF NOT EXISTS focus_seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interviews ADD COLUMN IF NOT EXISTS focus_longest INTEGER NOT NULL DEFAULT 0;
 """
 
 _ready = False

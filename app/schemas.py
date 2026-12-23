@@ -26,6 +26,15 @@ class ChatRequest(BaseModel):
     message: str
 
 
+class FocusRequest(BaseModel):
+    """How often and how long the candidate left the interview page (counted by the browser)."""
+
+    session_id: str
+    leaves: int = Field(ge=0, le=1000)
+    seconds: int = Field(ge=0, le=36000)
+    longest: int = Field(ge=0, le=36000)
+
+
 class ChatResponse(BaseModel):
     reply: str
     is_finished: bool
@@ -79,6 +88,9 @@ class CandidateHit(BaseModel):
     score: float
     similarity: float
     created_at: str
+    focus_leaves: int = 0
+    focus_seconds: int = 0
+    focus_longest: int = 0
 
 
 class SearchResponse(BaseModel):
