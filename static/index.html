@@ -223,6 +223,7 @@
   .voice-toggle { white-space: nowrap; }
   .metrics-link { text-decoration: none; margin-left: auto; }
   .metrics-link + .voice-toggle { margin-left: 8px; }
+  .notice { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); max-width: min(520px, 90vw); background: #fff4e5; color: #8a4b00; border: 1px solid #f3c98b; border-radius: 12px; padding: 10px 14px; font-size: 14px; box-shadow: 0 8px 24px rgba(20, 24, 60, .15); z-index: 60; text-align: center; }
   .mic-hint { font-size: 12px; color: var(--muted); margin: 8px 2px 0; text-align: center; }
   .hidden { display: none !important; }
   .search-link { display: block; margin: 14px auto 0; }
@@ -361,7 +362,7 @@
       <textarea id="input" rows="1" placeholder="დაწერეთ პასუხი... (Enter — გაგზავნა, Shift+Enter — ახალი ხაზი)"></textarea>
       <button type="submit" id="sendBtn">გაგზავნა</button>
     </form>
-    <p class="mic-hint" id="micHint">🎤 კითხვის შემდეგ მიკროფონი თავისით ირთვება. ისაუბრეთ და როცა გაჩუმდებით, პასუხი თავისით გაიგზავნება. შეგიძლიათ დაწეროთაც.</p>
+    <p class="mic-hint" id="micHint">🎤 კითხვის შემდეგ მიკროფონი თავისით ირთვება. ისაუბრეთ და როცა გაჩუმდებით, პასუხი თავისით გაიგზავნება. AI-ს ლაპარაკის დროს შეგიძლიათ შეაწყვეტინოთ ან დაწეროთ.</p>
   </footer>
 
   <video id="selfView" class="hidden" autoplay muted playsinline></video>
@@ -391,6 +392,8 @@
     </div>
   </form>
 </dialog>
+
+<div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
 
 <dialog class="admin-dialog" id="accountDialog">
   <form id="accountForm" novalidate>
@@ -574,15 +577,20 @@
     return hadRecording || hadText;
   }
 
-  function discardRecording() {
-    if (!recorder) return false;
-    const r = recorder;
-    recorder = null;
+  function closeRecorder(r) {
     clearTimeout(r.timer);
     r.processor.disconnect();
     r.source.disconnect();
     r.stream.getTracks().forEach((t) => t.stop());
     r.ctx.close();
+  }
+
+  function discardRecording() {
+    if (!recorder) return false;
+    const r = recorder;
+    recorder = null;
+    closeRecorder(r);
+    if (r.barge) return false;
     $("micBtn").classList.remove("recording");
     $("micBtn").textContent = "🎤";
     $("micBtn").title = "ხმით პასუხი";
@@ -1246,17 +1254,11 @@
 
   let hintTimer;
   function showHint(text) {
-    const s = $("status");
-    const placeholder = input.dataset.placeholder || (input.dataset.placeholder = input.placeholder);
-    s.textContent = text;
-    s.style.color = "var(--danger)";
-    if (input && !input.value) input.placeholder = text;
+    const note = $("notice");
+    note.textContent = text;
+    note.classList.remove("hidden");
     clearTimeout(hintTimer);
-    hintTimer = setTimeout(() => {
-      s.style.color = "";
-      input.placeholder = placeholder;
-      setBusy(busy);
-    }, 3000);
+    hintTimer = setTimeout(() => note.classList.add("hidden"), 4000);
   }
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) sendMessage(e);
@@ -1293,6 +1295,7 @@
       ttsPlayer.currentTime = 0;
       await ttsPlayer.play();
       botSpeak(ttsPlayer);
+      if (canBarge()) startRecording(true, true);
     } catch {
       speaking = false;
       audio = null;
@@ -1325,6 +1328,7 @@
 
   function stopSpeaking(keepPlay = false) {
     speakToken++;
+    if (recorder && recorder.barge) discardRecording();
     if (!keepPlay) showPlayButton(false);
     if (audio) { audio.pause(); audio = null; }
     if (speaking) {
@@ -1370,7 +1374,18 @@
       ttsUrl = URL.createObjectURL(blob);
       audio = ttsPlayer;
       ttsPlayer.src = ttsUrl;
-      ttsPlayer.onended = () => { speaking = false; audio = null; stopOrbLevel(); botRest(); setBusy(busy); scheduleAutoListen(); };
+      ttsPlayer.onended = () => {
+        speaking = false;
+        audio = null;
+        stopOrbLevel();
+        if (recorder && recorder.barge) {
+          promoteBarge(recorder, false);
+          return;
+        }
+        botRest();
+        setBusy(busy);
+        scheduleAutoListen();
+      };
       speaking = true;
       setBusy(busy);
       try {
@@ -1389,6 +1404,7 @@
       }
       botSpeak(ttsPlayer);
       reportE2E("e2e");
+      if (canBarge()) startRecording(true, true);
     } catch (err) {
       e2eStart = null;
       console.warn("TTS failed:", err);
@@ -1414,6 +1430,9 @@
   const MAX_SECONDS = 120;
 
   const AUTO_SILENCE_MS = 1800;
+  const BARGE_LEVEL = 0.06;
+  const BARGE_FRAMES = 4;
+  const BARGE_KEEP_CHUNKS = 8;
   const AUTO_NO_SPEECH_MS = 25000;
   const VOICE_LEVEL = 0.02;
 
@@ -1443,12 +1462,51 @@
     }
   }
 
-  async function startRecording(auto = false) {
+  function canBarge() {
+    return focusOn && sessionId && !room && !recorder && speaking && !document.hidden && !input.value.trim();
+  }
+
+  function showRecordingUI(auto) {
+    $("micBtn").classList.add("recording");
+    $("micBtn").textContent = "⏹";
+    $("micBtn").title = "დასრულება";
+    $("status").textContent = "ისმენს... 🎙️";
+    $("sendBtn").disabled = true;
+    input.disabled = !auto;
+    setOrbState("listening");
+  }
+
+  function promoteBarge(r, interrupted) {
+    if (!r.barge || recorder !== r) return;
+    r.barge = false;
+    const now = Date.now();
+    if (interrupted) {
+      r.chunks.splice(0, Math.max(0, r.chunks.length - BARGE_KEEP_CHUNKS));
+      r.heard = true;
+      r.lastVoice = now;
+      stopSpeaking(true);
+    } else {
+      r.chunks.length = 0;
+    }
+    r.started = now;
+    clearTimeout(r.timer);
+    r.timer = setTimeout(stopRecording, MAX_SECONDS * 1000);
+    showRecordingUI(true);
+  }
+
+  function watchBarge(r, samples) {
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    r.loud = Math.sqrt(sum / samples.length) > BARGE_LEVEL ? r.loud + 1 : 0;
+    if (r.loud >= BARGE_FRAMES) promoteBarge(r, true);
+  }
+
+  async function startRecording(auto = false, barge = false) {
     if (!navigator.mediaDevices?.getUserMedia) {
       showHint("ამ ბრაუზერში მიკროფონი მიუწვდომელია — გამოიყენეთ Chrome.");
       return;
     }
-    stopSpeaking(auto);
+    if (!barge) stopSpeaking(auto);
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -1467,32 +1525,29 @@
     processor.onaudioprocess = (e) => {
       const samples = new Float32Array(e.inputBuffer.getChannelData(0));
       chunks.push(samples);
-      watchSilence(recorder, samples);
+      if (!recorder || recorder.chunks !== chunks) return;
+      if (recorder.barge) watchBarge(recorder, samples);
+      else watchSilence(recorder, samples);
     };
     source.connect(processor);
     processor.connect(mute);
     mute.connect(ctx.destination);
     const timer = setTimeout(stopRecording, MAX_SECONDS * 1000);
-    if (auto && !canAutoListen()) {
-      clearTimeout(timer);
-      processor.disconnect();
-      source.disconnect();
-      stream.getTracks().forEach((t) => t.stop());
-      ctx.close();
+    const r = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, barge, heard: false, lastVoice: 0, loud: 0 };
+    if (barge ? !canBarge() : auto && !canAutoListen()) {
+      closeRecorder(r);
       return;
     }
-    recorder = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, heard: false, lastVoice: 0 };
-    $("micBtn").classList.add("recording");
-    $("micBtn").textContent = "⏹";
-    $("micBtn").title = "დასრულება";
-    $("status").textContent = "ისმენს... 🎙️";
-    $("sendBtn").disabled = true;
-    input.disabled = !auto;
-    setOrbState("listening");
+    recorder = r;
+    if (!barge) showRecordingUI(auto);
   }
 
   async function stopRecording() {
     if (!recorder) return;
+    if (recorder.barge) {
+      promoteBarge(recorder, true);
+      return;
+    }
     e2eStart = performance.now();
     const r = recorder;
     recorder = null;
