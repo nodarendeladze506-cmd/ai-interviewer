@@ -590,7 +590,10 @@
     const r = recorder;
     recorder = null;
     closeRecorder(r);
-    if (r.barge) return false;
+    if (r.barge) {
+      logBarge(r, "cancelled");
+      return false;
+    }
     $("micBtn").classList.remove("recording");
     $("micBtn").textContent = "🎤";
     $("micBtn").title = "ხმით პასუხი";
@@ -1479,8 +1482,13 @@
     setOrbState("listening");
   }
 
+  function logBarge(r, result) {
+    console.info(`[barge] ${result} echo=${r.echo.toFixed(3)} threshold=${(r.threshold || 0).toFixed(3)} peak=${r.peak.toFixed(3)} frames=${r.frames} rate=${r.ctx.sampleRate}`);
+  }
+
   function promoteBarge(r, interrupted) {
     if (!r.barge || recorder !== r) return;
+    logBarge(r, interrupted ? "interrupted" : "finished");
     r.barge = false;
     const now = Date.now();
     if (interrupted) {
@@ -1507,6 +1515,8 @@
       return;
     }
     const threshold = Math.min(BARGE_MAX_LEVEL, Math.max(BARGE_MIN_LEVEL, r.echo * BARGE_ECHO_FACTOR));
+    r.threshold = threshold;
+    r.peak = Math.max(r.peak, level);
     r.loud = level > threshold ? r.loud + 1 : Math.max(0, r.loud - 0.5);
     if (r.loud >= BARGE_FRAMES) promoteBarge(r, true);
   }
@@ -1543,7 +1553,7 @@
     processor.connect(mute);
     mute.connect(ctx.destination);
     const timer = setTimeout(stopRecording, MAX_SECONDS * 1000);
-    const r = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, barge, heard: false, lastVoice: 0, loud: 0, frames: 0, echo: 0 };
+    const r = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, barge, heard: false, lastVoice: 0, loud: 0, frames: 0, echo: 0, peak: 0, threshold: 0 };
     if (barge ? !canBarge() : auto && !canAutoListen()) {
       closeRecorder(r);
       return;
