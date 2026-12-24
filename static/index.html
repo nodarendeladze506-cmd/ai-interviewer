@@ -1430,7 +1430,10 @@
   const MAX_SECONDS = 120;
 
   const AUTO_SILENCE_MS = 1800;
-  const BARGE_LEVEL = 0.06;
+  const BARGE_MIN_LEVEL = 0.02;
+  const BARGE_MAX_LEVEL = 0.08;
+  const BARGE_ECHO_FACTOR = 2.5;
+  const BARGE_CALIBRATE_FRAMES = 5;
   const BARGE_FRAMES = 4;
   const BARGE_KEEP_CHUNKS = 8;
   const AUTO_NO_SPEECH_MS = 25000;
@@ -1497,7 +1500,14 @@
   function watchBarge(r, samples) {
     let sum = 0;
     for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-    r.loud = Math.sqrt(sum / samples.length) > BARGE_LEVEL ? r.loud + 1 : 0;
+    const level = Math.sqrt(sum / samples.length);
+    r.frames++;
+    if (r.frames <= BARGE_CALIBRATE_FRAMES) {
+      r.echo = Math.max(r.echo, level);
+      return;
+    }
+    const threshold = Math.min(BARGE_MAX_LEVEL, Math.max(BARGE_MIN_LEVEL, r.echo * BARGE_ECHO_FACTOR));
+    r.loud = level > threshold ? r.loud + 1 : Math.max(0, r.loud - 0.5);
     if (r.loud >= BARGE_FRAMES) promoteBarge(r, true);
   }
 
@@ -1533,7 +1543,7 @@
     processor.connect(mute);
     mute.connect(ctx.destination);
     const timer = setTimeout(stopRecording, MAX_SECONDS * 1000);
-    const r = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, barge, heard: false, lastVoice: 0, loud: 0 };
+    const r = { stream, ctx, source, processor, chunks, timer, started: Date.now(), auto, barge, heard: false, lastVoice: 0, loud: 0, frames: 0, echo: 0 };
     if (barge ? !canBarge() : auto && !canAutoListen()) {
       closeRecorder(r);
       return;
