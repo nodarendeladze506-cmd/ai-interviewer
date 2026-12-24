@@ -356,6 +356,7 @@
 
   <footer id="inputBar" class="hidden">
     <form id="chatForm">
+      <button type="button" class="icon-btn light hidden" id="playBtn" title="კითხვის მოსმენა">🔊</button>
       <button type="button" class="icon-btn light" id="micBtn" title="ხმით პასუხი">🎤</button>
       <textarea id="input" rows="1" placeholder="დაწერეთ პასუხი... (Enter — გაგზავნა, Shift+Enter — ახალი ხაზი)"></textarea>
       <button type="submit" id="sendBtn">გაგზავნა</button>
@@ -1190,7 +1191,9 @@
   $("signOutBtn").addEventListener("click", () => HrAuth.signOut());
   window.addEventListener("authchange", refreshAccount);
   refreshAccount();
-  $("startBtn").addEventListener("click", startInterview);
+  $("startBtn").addEventListener("click", () => { unlockAudio(); startInterview(); });
+  $("playBtn").addEventListener("click", playPending);
+  ["micBtn", "sendBtn", "voiceBtn"].forEach((id) => $(id).addEventListener("click", unlockAudio));
   $("restartBtn").addEventListener("click", showSetup);
 
   // ---------- CV upload ----------
@@ -1261,6 +1264,42 @@
 
   // ---------- Voice output (TTS) ----------
   let audio = null;
+  const ttsPlayer = new Audio();
+  ttsPlayer.preload = "auto";
+  ttsPlayer.setAttribute("playsinline", "");
+  let ttsUnlocked = false;
+  let ttsUrl = null;
+  const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+
+  function unlockAudio() {
+    if (ttsUnlocked || audio) return;
+    ttsUnlocked = true;
+    ttsPlayer.src = SILENT_WAV;
+    ttsPlayer.play().then(() => ttsPlayer.pause()).catch(() => { ttsUnlocked = false; });
+  }
+
+  function showPlayButton(show) {
+    $("playBtn").classList.toggle("hidden", !show);
+  }
+
+  async function playPending() {
+    showPlayButton(false);
+    if (!ttsUrl) return;
+    if (recorder) discardRecording();
+    audio = ttsPlayer;
+    speaking = true;
+    setBusy(busy);
+    try {
+      ttsPlayer.currentTime = 0;
+      await ttsPlayer.play();
+      botSpeak(ttsPlayer);
+    } catch {
+      speaking = false;
+      audio = null;
+      setBusy(busy);
+      showPlayButton(true);
+    }
+  }
   let ttsLoading = false;
   let speakToken = 0;
 
@@ -1284,9 +1323,10 @@
       .trim();
   }
 
-  function stopSpeaking() {
+  function stopSpeaking(keepPlay = false) {
     speakToken++;
-    if (audio) { audio.pause(); audio.src = ""; audio = null; }
+    if (!keepPlay) showPlayButton(false);
+    if (audio) { audio.pause(); audio = null; }
     if (speaking) {
       stopOrbLevel();
       botRest();
@@ -1326,12 +1366,28 @@
       const blob = await res.blob();
       if (token !== speakToken || recorder || !voiceOn) return; // superseded
       ttsLoading = false;
-      audio = new Audio(URL.createObjectURL(blob));
-      audio.onended = () => { speaking = false; audio = null; stopOrbLevel(); botRest(); setBusy(busy); scheduleAutoListen(); };
+      if (ttsUrl) URL.revokeObjectURL(ttsUrl);
+      ttsUrl = URL.createObjectURL(blob);
+      audio = ttsPlayer;
+      ttsPlayer.src = ttsUrl;
+      ttsPlayer.onended = () => { speaking = false; audio = null; stopOrbLevel(); botRest(); setBusy(busy); scheduleAutoListen(); };
       speaking = true;
       setBusy(busy);
-      await audio.play();
-      botSpeak(audio);
+      try {
+        await ttsPlayer.play();
+      } catch (err) {
+        if (err.name !== "NotAllowedError") throw err;
+        speaking = false;
+        audio = null;
+        botRest();
+        setBusy(busy);
+        reportE2E("e2e");
+        showPlayButton(true);
+        showHint("ბრაუზერმა ხმა დაბლოკა — დააჭირეთ 🔊, რომ კითხვა მოისმინოთ.");
+        scheduleAutoListen();
+        return;
+      }
+      botSpeak(ttsPlayer);
       reportE2E("e2e");
     } catch (err) {
       e2eStart = null;
@@ -1392,7 +1448,7 @@
       showHint("ამ ბრაუზერში მიკროფონი მიუწვდომელია — გამოიყენეთ Chrome.");
       return;
     }
-    stopSpeaking();
+    stopSpeaking(auto);
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
